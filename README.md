@@ -1,0 +1,65 @@
+# KDA Canonical Backend
+
+The canonical, versioned backend shared by KDA Android, KD Website, and KDA Admin Panel.
+
+**Status:** foundation implementation in progress. This repository is not production-ready.
+
+## Architecture
+
+- FastAPI modular monolith exposing the versioned `/api/v1` API.
+- PostgreSQL is the authoritative store for structured records.
+- Private object storage is the future home for verified audio objects; audio bytes are not stored in PostgreSQL.
+- Android remains offline-first. Local Room/outbox and app-private audio remain authoritative on-device until a server receipt is durably persisted locally.
+- Firebase remains in place during the staged migration. No big-bang cutover.
+- Website and Admin Panel must call the API; they must never connect directly to PostgreSQL, Firebase production resources, or object storage.
+
+## Non-negotiable audio retention rule
+
+**Never delete local audio until server verification and local sync confirmation.**
+
+A contribution may only be considered synced after the server has verified the uploaded object's byte size and SHA-256, durably committed contribution and consent metadata, issued a durable receipt, and the Android client has persisted that receipt and synced state in Room.
+
+## Initial stack
+
+- Python 3.12+
+- FastAPI
+- SQLAlchemy 2.x
+- Alembic migrations
+- PostgreSQL
+- Pydantic Settings
+- Pytest
+- Docker Compose for local development
+
+## Local development
+
+1. Copy `.env.example` to `.env` and adjust values if needed.
+2. Start PostgreSQL: `docker compose up -d db`
+3. Create a virtual environment and install: `python -m pip install -e ".[dev]"`
+4. Run the API: `uvicorn app.main:app --reload`
+5. Open API docs at `http://localhost:8000/docs`.
+
+The initial health endpoints are:
+- `GET /api/v1/health/live`
+- `GET /api/v1/health/ready`
+
+Readiness checks the configured database connection. Liveness does not depend on PostgreSQL.
+
+## Security and deployment
+
+- Keep secrets out of Git. Use environment variables or a managed secret store.
+- Use HTTPS in deployed environments.
+- Do not expose database or object-storage credentials to browser clients.
+- Admin and Super Admin authorization must be enforced by the backend, not merely by UI visibility.
+- MFA and a shared identity/session exchange are required before production admin access.
+- Production migrations must be reviewed and run as a controlled deployment step.
+
+## Planned modules
+
+Identity and admin authorization; contributors; consent; contributions; audio ingestion and integrity; sync receipts; validation; curated dataset; releases/exports; audit and telemetry.
+
+## Migration principles
+
+- Firebase is transitional until parity, reconciliation, security, and rollback gates pass.
+- Preserve existing Android offline capture and queued recordings throughout migration.
+- Use stable IDs, idempotency keys, checksums, explicit consent evidence, and durable server receipts.
+- Do not silently convert missing, stale, or inaccessible metrics into zero values.
