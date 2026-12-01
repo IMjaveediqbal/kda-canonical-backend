@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 from app.api.v1.health import router as health_router
 from app.core.config import get_settings
@@ -13,7 +13,7 @@ app = FastAPI(
     redoc_url="/redoc" if settings.app_env != "production" else None,
 )
 
-v1_router = __import__("fastapi").APIRouter(prefix=settings.api_v1_prefix)
+v1_router = APIRouter(prefix=settings.api_v1_prefix)
 v1_router.include_router(health_router)
 app.include_router(v1_router)
 
