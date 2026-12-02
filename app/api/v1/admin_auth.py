@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.db import get_db
 from app.models import AdminSession, AdminUser
 from app.schemas.admin_auth import AdminIdentity, AdminLoginRequest, AdminSessionResponse
-from app.security import create_session_token, hash_session_token, verify_password
+from app.security import create_session_token, hash_session_token, verify_login_password
 
 router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
 SESSION_HOURS = 8
@@ -56,10 +56,10 @@ def login(
     db: Session = Depends(get_db),
 ) -> AdminSessionResponse:
     admin = db.scalar(select(AdminUser).where(AdminUser.email == payload.email.lower()))
-    if admin is None or not verify_password(payload.password, admin.password_hash):
+    password_hash = admin.password_hash if admin is not None else None
+    password_valid = verify_login_password(payload.password, password_hash)
+    if admin is None or not password_valid or not admin.is_active:
         raise _unauthorized()
-    if not admin.is_active:
-        raise HTTPException(status_code=403, detail={"code": "account_inactive"})
     # A boolean enrollment flag is not an MFA challenge. Keep privileged login
     # closed in production until a real second-factor challenge is implemented.
     if get_settings().app_env == "production":
