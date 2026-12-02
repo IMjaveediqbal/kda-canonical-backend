@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db import get_db
 from app.models import AdminSession, AdminUser
+from app.security_rate_limit import clear_login_failures, login_is_locked, record_failed_login
 from app.schemas.admin_auth import AdminIdentity, AdminLoginRequest, AdminSessionResponse
 from app.security import create_session_token, hash_session_token, verify_login_password
 
@@ -55,11 +56,16 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ) -> AdminSessionResponse:
-    admin = db.scalar(select(AdminUser).where(AdminUser.email == payload.email.lower()))
+    normalized_email = payload.email.lower()
+    if login_is_locked(db, normalized_email):
+        raise HTTPException(status_code=429, detail={"code": "login_temporarily_limited"}, headers={"Retry-After": "900"})
+    admin = db.scalar(select(AdminUser).where(AdminUser.email == normalized_email))
     password_hash = admin.password_hash if admin is not None else None
     password_valid = verify_login_password(payload.password, password_hash)
     if admin is None or not password_valid or not admin.is_active:
+        record_failed_login(db, normalized_email)
         raise _unauthorized()
+    clear_login_failures(db, normalized_email)
     # A boolean enrollment flag is not an MFA challenge. Keep privileged login
     # closed in production until a real second-factor challenge is implemented.
     if get_settings().app_env == "production":
