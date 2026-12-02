@@ -10,6 +10,8 @@ RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 
 COPY pyproject.toml README.md ./
 COPY app ./app
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 
 RUN pip install --no-cache-dir .
 
