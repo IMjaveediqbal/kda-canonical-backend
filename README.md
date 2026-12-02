@@ -88,3 +88,8 @@ docker compose up -d api
 ```
 
 The backend image includes `alembic.ini` and the `migrations/` directory so the one-shot migration service can execute the reviewed migration chain. In production, run the same migration command as a controlled, separately authorized deployment job before rolling out application code.
+
+
+### Admin login throttling
+
+Admin login failures are tracked in PostgreSQL so the limit is shared across API workers and restarts. Five failed attempts for the same normalized admin email within a 15-minute window trigger a 15-minute lockout; a successful password check clears that email's failure record. The API returns HTTP 429 with a Retry-After header while locked. This is an account-level control, not a substitute for edge-level IP/network rate limiting. Do not trust arbitrary forwarded-IP headers; configure network throttling at a trusted ingress before production. The login rate-limit table stores normalized admin email keys and must be included in the privacy and retention review.
