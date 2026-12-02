@@ -44,6 +44,10 @@ The initial health endpoints are:
 
 Readiness checks the configured database connection. Liveness does not depend on PostgreSQL.
 
+## Admin authentication status
+
+The initial admin authentication API uses Argon2 password hashes and opaque random session tokens stored only as SHA-256 hashes. Sessions expire after eight hours and can be revoked. Admin accounts are not self-registered; provisioning must be performed through a controlled operator process. Production admin login is deliberately fail-closed until a real MFA challenge and shared identity/session exchange are implemented. The current login endpoint is an integration foundation, not production-ready authentication.
+
 ## Security and deployment
 
 - Keep secrets out of Git. Use environment variables or a managed secret store.
