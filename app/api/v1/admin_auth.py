@@ -24,6 +24,14 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def _session_is_valid(session: AdminSession | None, admin: AdminUser | None) -> bool:
+    if session is None or admin is None or not admin.is_active or session.revoked_at is not None:
+        return False
+    expires_at = session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at > datetime.now(timezone.utc)
+
 def _current_session(
     authorization: Annotated[str | None, Header()] = None,
     db: Session = Depends(get_db),
@@ -37,15 +45,10 @@ def _current_session(
     session = db.scalar(
         select(AdminSession).where(
             AdminSession.token_hash == hash_session_token(raw_token),
-            AdminSession.revoked_at.is_(None),
-            AdminSession.expires_at > datetime.now(timezone.utc),
         )
     )
-    if session is None:
-        raise _unauthorized()
-
     admin = db.get(AdminUser, session.admin_user_id)
-    if admin is None or not admin.is_active:
+    if not _session_is_valid(session, admin):
         raise _unauthorized()
     return admin, session
 
