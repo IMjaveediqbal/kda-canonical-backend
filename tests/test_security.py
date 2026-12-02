@@ -1,16 +1,29 @@
-from app.security import create_session_token, hash_password, hash_session_token, verify_password
+from app.security import (
+    create_session_token,
+    hash_password,
+    hash_session_token,
+    verify_login_password,
+    verify_password,
+)
 
 
-def test_password_hash_is_not_plaintext_and_verifies() -> None:
-    encoded = hash_password("correct horse battery staple")
-    assert encoded != "correct horse battery staple"
-    assert verify_password("correct horse battery staple", encoded)
-    assert not verify_password("wrong password", encoded)
+def test_password_hash_verifies_without_exposing_plaintext() -> None:
+    password = "a-long-test-password-2026"
+    encoded = hash_password(password)
+
+    assert encoded != password
+    assert verify_password(password, encoded)
+    assert not verify_password("a-different-password", encoded)
+
+
+def test_unknown_account_login_still_uses_password_verification_path() -> None:
+    assert not verify_login_password("any-password-value", None)
 
 
 def test_session_tokens_are_random_and_only_hashes_are_stored() -> None:
     first = create_session_token()
     second = create_session_token()
+
     assert first != second
     assert len(hash_session_token(first)) == 64
     assert hash_session_token(first) != first
