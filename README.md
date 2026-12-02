@@ -68,3 +68,8 @@ Identity and admin authorization; contributors; consent; contributions; audio in
 - Preserve existing Android offline capture and queued recordings throughout migration.
 - Use stable IDs, idempotency keys, checksums, explicit consent evidence, and durable server receipts.
 - Do not silently convert missing, stale, or inaccessible metrics into zero values.
+
+
+## Current engineering audit
+
+The initial repository audit found and corrected a broken model-test import: the admin-session test referenced `AdminSession` without importing it. Unused model/test imports were also removed. CI now compiles application, migration, and test sources and validates the Alembic chain in offline SQL mode before running tests. GitHub Actions results must be checked for the exact pushed commit before any passing status is claimed.
