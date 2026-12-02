@@ -60,8 +60,13 @@ def login(
         raise _unauthorized()
     if not admin.is_active:
         raise HTTPException(status_code=403, detail={"code": "account_inactive"})
-    if get_settings().app_env == "production" and not admin.mfa_enabled:
-        raise HTTPException(status_code=403, detail={"code": "mfa_required"})
+    # A boolean enrollment flag is not an MFA challenge. Keep privileged login
+    # closed in production until a real second-factor challenge is implemented.
+    if get_settings().app_env == "production":
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "production_auth_not_enabled", "message": "Production admin authentication is not yet enabled"},
+        )
 
     raw_token = create_session_token()
     expires_at = datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)
