@@ -1,0 +1,104 @@
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.db import get_db
+from app.models import AdminSession, AdminUser
+from app.schemas.admin_auth import AdminIdentity, AdminLoginRequest, AdminSessionResponse
+from app.security import create_session_token, hash_session_token, verify_password
+
+router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
+SESSION_HOURS = 8
+
+
+def _unauthorized() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"code": "invalid_credentials", "message": "Invalid email or password"},
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _current_session(
+    authorization: Annotated[str | None, Header()] = None,
+    db: Session = Depends(get_db),
+) -> tuple[AdminUser, AdminSession]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise _unauthorized()
+    raw_token = authorization.removeprefix("Bearer ").strip()
+    if not raw_token or len(raw_token) > 256:
+        raise _unauthorized()
+
+    session = db.scalar(
+        select(AdminSession).where(
+            AdminSession.token_hash == hash_session_token(raw_token),
+            AdminSession.revoked_at.is_(None),
+            AdminSession.expires_at > datetime.now(timezone.utc),
+        )
+    )
+    if session is None:
+        raise _unauthorized()
+
+    admin = db.get(AdminUser, session.admin_user_id)
+    if admin is None or not admin.is_active:
+        raise _unauthorized()
+    return admin, session
+
+
+@router.post("/login", response_model=AdminSessionResponse)
+def login(
+    payload: AdminLoginRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AdminSessionResponse:
+    admin = db.scalar(select(AdminUser).where(AdminUser.email == payload.email.lower()))
+    if admin is None or not verify_password(payload.password, admin.password_hash):
+        raise _unauthorized()
+    if not admin.is_active:
+        raise HTTPException(status_code=403, detail={"code": "account_inactive"})
+    if get_settings().app_env == "production" and not admin.mfa_enabled:
+        raise HTTPException(status_code=403, detail={"code": "mfa_required"})
+
+    raw_token = create_session_token()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)
+    db.add(
+        AdminSession(
+            admin_user_id=admin.id,
+            token_hash=hash_session_token(raw_token),
+            expires_at=expires_at,
+        )
+    )
+    db.commit()
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
+    return AdminSessionResponse(
+        access_token=raw_token,
+        expires_at=expires_at,
+        admin=AdminIdentity.model_validate(admin),
+    )
+
+
+@router.get("/me", response_model=AdminIdentity)
+def me(
+    response: Response,
+    identity: tuple[AdminUser, AdminSession] = Depends(_current_session),
+) -> AdminIdentity:
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
+    return AdminIdentity.model_validate(identity[0])
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    response: Response,
+    identity: tuple[AdminUser, AdminSession] = Depends(_current_session),
+    db: Session = Depends(get_db),
+) -> Response:
+    identity[1].revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
