@@ -43,3 +43,34 @@ def test_login_rate_limit_policy_is_bounded() -> None:
     assert MAX_FAILED_ATTEMPTS == 5
     assert WINDOW_MINUTES == 15
     assert LOCKOUT_MINUTES == 15
+
+
+def test_admin_session_validation_rejects_expired_revoked_and_disabled() -> None:
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from app.api.v1.admin_auth import _session_is_valid
+
+    now = datetime.now(timezone.utc)
+    admin = SimpleNamespace(is_active=True)
+    valid = SimpleNamespace(revoked_at=None, expires_at=now + timedelta(minutes=5))
+    assert _session_is_valid(valid, admin)
+
+    expired = SimpleNamespace(revoked_at=None, expires_at=now - timedelta(seconds=1))
+    assert not _session_is_valid(expired, admin)
+
+    revoked = SimpleNamespace(revoked_at=now, expires_at=now + timedelta(minutes=5))
+    assert not _session_is_valid(revoked, admin)
+    assert not _session_is_valid(valid, SimpleNamespace(is_active=False))
+    assert not _session_is_valid(None, admin)
+
+
+def test_admin_session_validation_normalizes_naive_expiry() -> None:
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from app.api.v1.admin_auth import _session_is_valid
+
+    expiry = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(tzinfo=None)
+    session = SimpleNamespace(revoked_at=None, expires_at=expiry)
+    assert _session_is_valid(session, SimpleNamespace(is_active=True))
