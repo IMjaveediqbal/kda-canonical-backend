@@ -1,8 +1,6 @@
 from app.models import (
+    AdminSession,
     AudioAsset,
-    AuditEvent,
-    ConsentEvidence,
-    Contribution,
     ContributionStatus,
     Contributor,
     SyncReceipt,
@@ -17,6 +15,8 @@ def test_core_tables_are_registered() -> None:
         "audio_assets",
         "sync_receipts",
         "audit_events",
+        "admin_users",
+        "admin_sessions",
     }.issubset(Contributor.metadata.tables)
 
 
@@ -37,12 +37,6 @@ def test_audio_integrity_fields_exist() -> None:
     assert "verified_size_bytes" in columns
     assert "sha256" in columns
     assert "verified_sha256" in columns
-
-
-def test_admin_identity_and_session_tables_are_registered() -> None:
-    tables = Contributor.metadata.tables
-    assert "admin_users" in tables
-    assert "admin_sessions" in tables
 
 
 def test_admin_session_stores_hash_and_expiry_not_raw_token() -> None:
