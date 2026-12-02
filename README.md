@@ -73,3 +73,18 @@ Identity and admin authorization; contributors; consent; contributions; audio in
 ## Current engineering audit
 
 The initial repository audit found and corrected a broken model-test import: the admin-session test referenced `AdminSession` without importing it. Unused model/test imports were also removed. CI now compiles application, migration, and test sources and validates the Alembic chain in offline SQL mode before running tests. GitHub Actions results must be checked for the exact pushed commit before any passing status is claimed.
+
+
+### Database migrations
+
+Database schema changes are applied as an explicit deployment step; the API container does not migrate the database automatically at startup.
+
+For local Docker Compose development, start PostgreSQL and then run:
+
+```bash
+docker compose up -d db
+docker compose run --rm migrate
+docker compose up -d api
+```
+
+The backend image includes `alembic.ini` and the `migrations/` directory so the one-shot migration service can execute the reviewed migration chain. In production, run the same migration command as a controlled, separately authorized deployment job before rolling out application code.
