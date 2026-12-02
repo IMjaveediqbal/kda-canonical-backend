@@ -25,6 +25,12 @@ jobs:
       - name: Install project and development dependencies
         run: python -m pip install -e ".[dev]"
 
+      - name: Compile Python sources
+        run: python -m compileall -q app migrations tests
+
+      - name: Validate Alembic migration chain
+        run: alembic upgrade head --sql > /tmp/kda-migrations.sql
+
       - name: Run tests
         run: pytest
 
