@@ -54,6 +54,7 @@ The initial admin authentication API uses Argon2 password hashes and opaque rand
 - Use HTTPS in deployed environments.
 - Do not expose database or object-storage credentials to browser clients.
 - Admin and Super Admin authorization must be enforced by the backend, not merely by UI visibility.
+- Admin sessions use random bearer credentials; only SHA-256 token hashes are persisted, with an eight-hour expiry and server-side revocation.
 - MFA and a shared identity/session exchange are required before production admin access.
 - Production migrations must be reviewed and run as a controlled deployment step.
 
