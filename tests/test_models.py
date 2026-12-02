@@ -1,0 +1,39 @@
+from app.models import (
+    AudioAsset,
+    AuditEvent,
+    ConsentEvidence,
+    Contribution,
+    ContributionStatus,
+    Contributor,
+    SyncReceipt,
+)
+
+
+def test_core_tables_are_registered() -> None:
+    assert {
+        "contributors",
+        "consent_evidence",
+        "contributions",
+        "audio_assets",
+        "sync_receipts",
+        "audit_events",
+    }.issubset(Contributor.metadata.tables)
+
+
+def test_sync_state_machine_includes_verification_and_conflict() -> None:
+    assert ContributionStatus.VERIFYING.value == "VERIFYING"
+    assert ContributionStatus.SYNCED.value == "SYNCED"
+    assert ContributionStatus.CONFLICT.value == "CONFLICT"
+
+
+def test_sync_receipt_is_unique_per_contribution() -> None:
+    constraints = {constraint.name for constraint in SyncReceipt.__table__.constraints}
+    assert "uq_sync_receipt_contribution" in constraints
+
+
+def test_audio_integrity_fields_exist() -> None:
+    columns = AudioAsset.__table__.columns
+    assert "expected_size_bytes" in columns
+    assert "verified_size_bytes" in columns
+    assert "sha256" in columns
+    assert "verified_sha256" in columns
