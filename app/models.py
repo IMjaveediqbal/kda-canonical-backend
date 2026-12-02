@@ -13,7 +13,6 @@ from sqlalchemy import (
     Index,
     JSON,
     String,
-    Text,
     UniqueConstraint,
     Uuid,
     func,
