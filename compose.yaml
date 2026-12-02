@@ -15,6 +15,17 @@ services:
       timeout: 3s
       retries: 10
 
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://kda:kda_local_dev_only@db:5432/kda
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["tools"]
+
   api:
     build: .
     environment:
