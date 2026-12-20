@@ -9,7 +9,15 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import AccountRole, AccountStatus, AuditEvent, IdentityProviderLink, PasswordHashScheme, UserAccount, UserSession
+from app.models import (
+    AccountRole,
+    AccountStatus,
+    AuditEvent,
+    IdentityProviderLink,
+    PasswordHashScheme,
+    UserAccount,
+    UserSession,
+)
 from app.rbac import can_change_user_role, valid_role_change_reason
 
 
@@ -117,7 +125,7 @@ def change_account_role(
         )
         db.commit()
         return target
-    except Exception:  # noqa: BLE001 - roll back every failed transaction before propagating.
+    except Exception:
         db.rollback()
         raise
 
@@ -211,6 +219,6 @@ def register_contributor_account(
     except IntegrityError as exc:
         db.rollback()
         raise AccountManagementError("Email, username, or identity is already registered.") from exc
-    except Exception:  # noqa: BLE001 - roll back every failed registration before propagating.
+    except Exception:
         db.rollback()
         raise
