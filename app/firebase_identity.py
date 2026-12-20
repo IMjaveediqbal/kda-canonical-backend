@@ -23,4 +23,8 @@ def verify_firebase_id_token(id_token: str) -> dict[str, Any]:
     """Verify signature, issuer, audience, expiry and revocation with Firebase Admin."""
     if not id_token or len(id_token) > 8192:
         raise ValueError("Invalid Firebase ID token")
-    return auth.verify_id_token(id_token, app=_firebase_app(), check_revoked=True)
+    try:
+        app = _firebase_app()
+    except Exception as exc:
+        raise RuntimeError("Firebase Admin credentials are unavailable") from exc
+    return auth.verify_id_token(id_token, app=app, check_revoked=True)
