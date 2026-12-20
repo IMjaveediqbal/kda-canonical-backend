@@ -2,15 +2,19 @@ from collections.abc import Generator
 
 import pytest
 from fastapi.testclient import TestClient
+from cryptography.fernet import Fernet
+import pyotp
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.api.v1 import shared_auth
 from app.db import Base, get_db
+from app.core.config import Settings
 from app.main import app
 from app.models import AccountRole, PasswordHashScheme, UserAccount, UserSession
 from app.security import hash_password, hash_session_token
+from app.services import mfa as mfa_service
 
 
 @pytest.fixture()
@@ -177,3 +181,109 @@ def test_admin_uses_same_login_but_gets_no_admin_permissions_before_mfa(client: 
     )
     assert profile.status_code == 200
     assert profile.json()["permissions"] == ["CONTRIBUTE"]
+
+
+def _create_admin_login(client: TestClient) -> tuple[str, str]:
+    with Session(bind=client.app.state._test_engine) as db:
+        account = UserAccount(
+            email="mfa-admin@example.com",
+            display_name="MFA Admin",
+            role=AccountRole.ADMIN,
+            mfa_enabled=False,
+            password_hash=hash_password("a-long-test-password-123"),
+            password_hash_scheme=PasswordHashScheme.ARGON2ID,
+        )
+        db.add(account)
+        db.commit()
+        account_id = str(account.id)
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "mfa-admin@example.com", "password": "a-long-test-password-123"},
+    )
+    assert response.status_code == 200
+    assert response.json()["account"]["id"] == account_id
+    return account_id, response.json()["access_token"]
+
+
+def test_totp_enrollment_encrypts_secret_and_unlocks_admin_after_step_up(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(mfa_service, "get_settings", lambda: Settings(mfa_encryption_key=key))
+    _account_id, token = _create_admin_login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    enrollment = client.post("/api/v1/auth/mfa/enroll", headers=headers)
+    assert enrollment.status_code == 200
+    secret = enrollment.json()["secret"]
+    assert enrollment.json()["expires_in_seconds"] == 600
+
+    with Session(bind=client.app.state._test_engine) as db:
+        stored = db.scalar(select(UserAccount).where(UserAccount.email == "mfa-admin@example.com"))
+        assert stored.mfa_secret_encrypted is None
+        assert stored.mfa_pending_secret_encrypted != secret
+        decrypted = Fernet(key.encode("ascii")).decrypt(
+            stored.mfa_pending_secret_encrypted.encode("ascii")
+        ).decode("utf-8")
+        assert decrypted == secret
+
+    verification = client.post(
+        "/api/v1/auth/mfa/verify-enrollment",
+        headers=headers,
+        json={"code": pyotp.TOTP(secret).now()},
+    )
+    assert verification.status_code == 200
+    recovery_codes = verification.json()["recovery_codes"]
+    assert len(recovery_codes) == 10
+
+    step_up = client.post(
+        "/api/v1/auth/mfa/step-up",
+        headers=headers,
+        json={"code": pyotp.TOTP(secret).now()},
+    )
+    assert step_up.status_code == 200
+    assert step_up.json()["auth_strength"] == "PASSWORD+TOTP"
+
+    profile = client.get("/api/v1/auth/me", headers=headers)
+    assert "ACCESS_ADMIN_PANEL" in profile.json()["permissions"]
+    assert "MANAGE_USERS" in profile.json()["permissions"]
+
+
+def test_recovery_code_is_single_use(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(mfa_service, "get_settings", lambda: Settings(mfa_encryption_key=key))
+    _account_id, token = _create_admin_login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    enrollment = client.post("/api/v1/auth/mfa/enroll", headers=headers)
+    secret = enrollment.json()["secret"]
+    verification = client.post(
+        "/api/v1/auth/mfa/verify-enrollment",
+        headers=headers,
+        json={"code": pyotp.TOTP(secret).now()},
+    )
+    recovery_code = verification.json()["recovery_codes"][0]
+
+    first_step_up = client.post(
+        "/api/v1/auth/mfa/step-up",
+        headers=headers,
+        json={"code": recovery_code},
+    )
+    assert first_step_up.status_code == 200
+    assert first_step_up.json()["auth_strength"] == "PASSWORD+RECOVERY_CODE"
+
+    second_login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "mfa-admin@example.com", "password": "a-long-test-password-123"},
+    )
+    second_headers = {"Authorization": f"Bearer {second_login.json()['access_token']}"}
+    reused = client.post(
+        "/api/v1/auth/mfa/step-up",
+        headers=second_headers,
+        json={"code": recovery_code},
+    )
+    assert reused.status_code == 400
