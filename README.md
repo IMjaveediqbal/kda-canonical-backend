@@ -112,4 +112,13 @@ Shared bearer sessions currently expire after 12 hours. The API checks session e
 
 Legacy bcrypt credentials are verified and upgraded to Argon2id after a successful login, without changing the user's password. Public signup creates Argon2id hashes. Password hashes and raw session tokens are never returned in account responses.
 
-Admin and Super Admin accounts can authenticate through the same endpoint, but the login response does not expose privileged permissions until a recent MFA step-up exists on the session. The Admin Panel permission dependency independently enforces recent MFA on the backend. MFA enrollment and challenge APIs, one-time browser authorization-code exchange, Admin Panel BFF cookies, and legacy identity reconciliation are still not implemented. Production Admin Panel access must remain disabled until those controls are complete and reviewed.
+Admin and Super Admin accounts can authenticate through the same endpoint, but the login response does not expose privileged permissions until a recent MFA step-up exists on the session. The Admin Panel permission dependency independently enforces recent MFA on the backend. TOTP enrollment, verification, session step-up, encrypted secret storage, and single-use recovery codes are implemented. The encryption key must be supplied through `MFA_ENCRYPTION_KEY` and managed as a deployment secret. One-time browser authorization-code exchange, Admin Panel BFF cookies/CSRF, and legacy identity reconciliation are still not implemented. Production Admin Panel access must remain disabled until those controls are complete and reviewed.
+
+
+### Multi-factor authentication API
+
+- `POST /api/v1/auth/mfa/enroll` — create a short-lived TOTP enrollment secret and provisioning URI. The response is non-cacheable; display the QR/provisioning information only once.
+- `POST /api/v1/auth/mfa/verify-enrollment` — verify the authenticator code, enable MFA, and return ten one-time recovery codes. Store those codes securely; the server stores only their hashes.
+- `POST /api/v1/auth/mfa/step-up` — verify a TOTP or unused recovery code and mark the current session as MFA-authenticated for ten minutes.
+
+TOTP secrets are encrypted at rest using Fernet. Configure a unique `MFA_ENCRYPTION_KEY` for each environment using a managed secret store. Do not commit the key, reuse the example key, or rotate it without a planned re-encryption procedure. Five failed MFA attempts lock verification for fifteen minutes. MFA does not yet include device management, MFA reset/recovery support workflows, or administrative enrollment recovery; these remain rollout tasks.
