@@ -49,6 +49,8 @@ class ContributionStatus(str, enum.Enum):
 
 
 class Contributor(Base):
+    """Legacy provider-linked contributor record retained during identity migration."""
+
     __tablename__ = "contributors"
     __table_args__ = (UniqueConstraint("identity_provider", "provider_subject", name="uq_contributor_external_identity"),)
 
@@ -166,6 +168,8 @@ class AdminRole(str, enum.Enum):
 
 
 class AdminUser(Base):
+    """Legacy admin-only identity; do not create new accounts in this table."""
+
     __tablename__ = "admin_users"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -190,6 +194,8 @@ class AdminUser(Base):
 
 
 class AdminSession(Base):
+    """Legacy admin session retained only for staged migration/rollback."""
+
     __tablename__ = "admin_sessions"
     __table_args__ = (Index("ix_admin_sessions_user_expiry", "admin_user_id", "expires_at"),)
 
