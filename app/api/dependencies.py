@@ -1,11 +1,13 @@
-from typing import Annotated
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Callable
 
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import AccountStatus, UserAccount, UserSession
+from app.models import AccountRole, AccountStatus, UserAccount, UserSession
+from app.rbac import Permission, has_permission
 from app.security import hash_session_token
 
 
@@ -38,8 +40,6 @@ def get_current_session(
     account = db.get(UserAccount, session.user_account_id)
     if account is None or account.status != AccountStatus.ACTIVE:
         raise unauthorized()
-    from datetime import UTC, datetime
-
     expires_at = session.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
@@ -55,3 +55,39 @@ def get_current_account(
 
 
 CurrentAccount = Annotated[UserAccount, Depends(get_current_account)]
+
+
+def require_permission(
+    permission: Permission,
+    *,
+    require_recent_mfa: bool = False,
+) -> Callable:
+    """Build a fail-closed dependency for a specific backend permission."""
+
+    def dependency(
+        identity: tuple[UserAccount, UserSession] = Depends(get_current_session),
+    ) -> UserAccount:
+        account, session = identity
+        if not has_permission(account.role, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "permission_denied", "permission": permission.value},
+            )
+        if require_recent_mfa or account.role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN}:
+            verified_at = session.mfa_authenticated_at
+            if verified_at is not None and verified_at.tzinfo is None:
+                verified_at = verified_at.replace(tzinfo=UTC)
+            if verified_at is None or verified_at < datetime.now(UTC) - timedelta(minutes=10):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"code": "mfa_step_up_required", "message": "Complete a recent MFA check"},
+                )
+        return account
+
+    return dependency
+
+
+AdminPanelAccount = Annotated[
+    UserAccount,
+    Depends(require_permission(Permission.ACCESS_ADMIN_PANEL, require_recent_mfa=True)),
+]
