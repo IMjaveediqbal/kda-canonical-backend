@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from firebase_admin.exceptions import FirebaseError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -79,8 +80,13 @@ def exchange_firebase_token(
 ) -> ContributorSessionResponse:
     try:
         claims = verify_firebase_id_token(payload.id_token)
-    except Exception as exc:
+    except (FirebaseError, ValueError) as exc:
         raise _unauthorized() from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "identity_verification_unavailable"},
+        ) from exc
 
     subject = claims.get("uid")
     if not isinstance(subject, str) or not subject or len(subject) > 255:
@@ -127,7 +133,19 @@ def exchange_firebase_token(
             is_suspended=False,
         )
         db.add(account)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            contributor = db.scalar(
+                select(Contributor).where(
+                    Contributor.identity_provider == "firebase",
+                    Contributor.provider_subject == subject,
+                )
+            )
+            account = db.get(ContributorAccount, contributor.id) if contributor else None
+            if contributor is None or account is None:
+                raise HTTPException(status_code=409, detail={"code": "account_creation_conflict"})
     if not contributor.is_active or account.is_suspended:
         raise HTTPException(status_code=403, detail={"code": "account_unavailable"})
 
