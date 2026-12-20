@@ -8,13 +8,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.models import (
-    AccountRole,
-    AccountStatus,
-    AuditEvent,
-    UserAccount,
-    UserSession,
-)
+from app.models import AccountRole, AccountStatus, AuditEvent, UserAccount, UserSession
 from app.rbac import can_change_user_role, valid_role_change_reason
 
 
@@ -35,12 +29,12 @@ def change_account_role(
     """Promote/demote an existing account, audit the decision, and revoke sessions.
 
     This function never creates accounts or credentials. API routes must first
-    authenticate the actor and then call this service with the canonical IDs.
+    authenticate the actor and call this service with canonical account/session IDs.
     """
     if not valid_role_change_reason(reason):
         raise AccountManagementError("A meaningful audit reason of 5–1000 characters is required.")
 
-    with db.begin():
+    try:
         actor = db.scalar(
             select(UserAccount).where(UserAccount.id == actor_id).with_for_update()
         )
@@ -114,5 +108,8 @@ def change_account_role(
                 },
             )
         )
-        db.flush()
-    return target
+        db.commit()
+        return target
+    except Exception:
+        db.rollback()
+        raise
