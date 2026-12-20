@@ -243,6 +243,10 @@ class UserAccount(Base):
         UniqueConstraint("email", name="uq_user_accounts_email"),
         UniqueConstraint("username", name="uq_user_accounts_username"),
         CheckConstraint("contributor_level >= 0", name="ck_user_accounts_contributor_level_nonnegative"),
+        CheckConstraint(
+            "password_hash_scheme IS NULL OR password_hash_scheme IN ('ARGON2ID', 'BCRYPT')",
+            name="ck_user_accounts_password_hash_scheme",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
