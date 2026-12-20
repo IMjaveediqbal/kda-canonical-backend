@@ -301,3 +301,37 @@ def test_recovery_code_is_single_use(
         json={"code": recovery_code},
     )
     assert reused.status_code == 400
+
+
+def test_failed_mfa_enrollment_attempts_cannot_be_reset_by_restarting(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(mfa_service, "get_settings", lambda: Settings(mfa_encryption_key=key))
+    _account_id, token = _create_admin_login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    enrollment = client.post("/api/v1/auth/mfa/enroll", headers=headers)
+    secret = enrollment.json()["secret"]
+
+    for _ in range(5):
+        failed = client.post(
+            "/api/v1/auth/mfa/verify-enrollment",
+            headers=headers,
+            json={"code": "invalid-code"},
+        )
+        assert failed.status_code == 400
+
+    locked = client.post(
+        "/api/v1/auth/mfa/verify-enrollment",
+        headers=headers,
+        json={"code": pyotp.TOTP(secret).now()},
+    )
+    assert locked.status_code == 400
+    restart = client.post("/api/v1/auth/mfa/enroll", headers=headers)
+    assert restart.status_code == 400
+
+    with Session(bind=client.app.state._test_engine) as db:
+        account = db.scalar(select(UserAccount).where(UserAccount.email == "mfa-admin@example.com"))
+        assert account.mfa_failed_attempts == 5
+        assert account.mfa_locked_until is not None
