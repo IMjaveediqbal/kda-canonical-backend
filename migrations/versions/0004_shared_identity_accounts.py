@@ -10,7 +10,6 @@ and a separately reviewed migration procedure.
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "0004_shared_identity_accounts"
