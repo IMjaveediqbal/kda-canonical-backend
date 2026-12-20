@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import CurrentAccount, get_current_session
 from app.db import get_db
 from app.models import AccountRole, PasswordHashScheme, UserAccount, UserSession
-from app.rbac import ROLE_PERMISSIONS
+from app.rbac import Permission, ROLE_PERMISSIONS
 from app.schemas.shared_auth import (
     AccountProfile,
     CurrentAccountResponse,
@@ -55,6 +55,8 @@ def _verify_account_password(password: str, account: UserAccount | None) -> bool
 
 def _session_response(raw_token: str, expires_at: datetime, account: UserAccount) -> SharedSessionResponse:
     permissions = ROLE_PERMISSIONS.get(account.role, frozenset())
+    if account.role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN}:
+        permissions = frozenset({Permission.CONTRIBUTE})
     return SharedSessionResponse(
         access_token=raw_token,
         expires_at=expires_at,
@@ -134,17 +136,17 @@ def login(
     return _session_response(raw_token, expires_at, account)
 
 
-@router.get("/me", response_model=SharedSessionResponse)
+@router.get("/me", response_model=CurrentAccountResponse)
 def me(
     response: Response,
-    identity=Depends(get_current_session),
+    identity: tuple[UserAccount, UserSession] = Depends(get_current_session),
 ) -> CurrentAccountResponse:
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["Pragma"] = "no-cache"
     account, session = identity
     permissions = ROLE_PERMISSIONS.get(account.role, frozenset())
-    if session.mfa_authenticated_at is None:
-        permissions = frozenset(p for p in permissions if p.value != "ACCESS_ADMIN_PANEL")
+    if account.role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN} and session.mfa_authenticated_at is None:
+        permissions = frozenset({Permission.CONTRIBUTE})
     return CurrentAccountResponse(
         account=AccountProfile.model_validate(account),
         permissions=sorted(permission.value for permission in permissions),
@@ -155,8 +157,8 @@ def me(
 def logout(
     response: Response,
     account: CurrentAccount,
-    authorization: Annotated[str | None, Header()] = None,
     db: Annotated[Session, Depends(get_db)],
+    authorization: Annotated[str | None, Header()] = None,
 ) -> Response:
     # Resolve the presented opaque token again and revoke only that session.
     raw_token = authorization.removeprefix("Bearer ").strip() if authorization else ""
