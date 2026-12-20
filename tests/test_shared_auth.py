@@ -6,11 +6,11 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from app.api.v1 import shared_auth
 from app.db import Base, get_db
 from app.main import app
 from app.models import AccountRole, PasswordHashScheme, UserAccount, UserSession
 from app.security import hash_session_token
-import app.api.v1.shared_auth as shared_auth
 
 
 @pytest.fixture()
