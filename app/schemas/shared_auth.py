@@ -27,6 +27,7 @@ class AccountProfile(BaseModel):
     display_name: str | None
     role: AccountRole
     contributor_level: int
+    mfa_enabled: bool
 
 
 class SharedSessionResponse(BaseModel):
