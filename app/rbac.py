@@ -113,3 +113,21 @@ def can_assign_role(
         current not in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN}
         and requested != AccountRole.ADMIN
     )
+
+
+def can_change_user_role(
+    actor_id: object,
+    actor_role: AccountRole | str | None,
+    target_id: object,
+    current_target_role: AccountRole | str | None,
+    requested_role: AccountRole | str | None,
+) -> bool:
+    """Deny self-promotion and delegate all other checks to the role policy."""
+    if actor_id == target_id:
+        return False
+    return can_assign_role(actor_role, current_target_role, requested_role)
+
+
+def valid_role_change_reason(reason: str | None) -> bool:
+    """Role changes require a meaningful, bounded audit reason."""
+    return isinstance(reason, str) and 5 <= len(reason.strip()) <= 1000
