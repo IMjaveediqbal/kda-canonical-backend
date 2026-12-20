@@ -1,8 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_session
+from app.db import get_db
 from app.models import UserAccount, UserSession
 from app.schemas.mfa import (
     MFACodeRequest,
@@ -38,13 +40,14 @@ def _raise_mfa_error(exc: MFAError) -> None:
 def enroll(
     response: Response,
     identity: Annotated[tuple[UserAccount, UserSession], Depends(get_current_session)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> MFAEnrollmentResponse:
     account, session = identity
     try:
         result = begin_mfa_enrollment(
             # The enrollment service only mutates the authenticated account/session
             # and receives the request-scoped DB session through the dependency below.
-            db=session.info.get("db"),
+            db=db,
             account=account,
             session=session,
         )
@@ -59,11 +62,12 @@ def verify_enrollment(
     payload: MFACodeRequest,
     response: Response,
     identity: Annotated[tuple[UserAccount, UserSession], Depends(get_current_session)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> MFARecoveryCodesResponse:
     account, _session = identity
     try:
         codes = verify_mfa_enrollment(
-            db=_session.info.get("db"),
+            db=db,
             account_id=account.id,
             code=payload.code.get_secret_value(),
         )
@@ -78,11 +82,12 @@ def step_up(
     payload: MFACodeRequest,
     response: Response,
     identity: Annotated[tuple[UserAccount, UserSession], Depends(get_current_session)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> MFAStepUpResponse:
     account, session = identity
     try:
         authenticated_at = step_up_session_with_mfa(
-            db=session.info.get("db"),
+            db=db,
             account=account,
             session=session,
             code=payload.code.get_secret_value(),
