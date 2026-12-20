@@ -97,3 +97,19 @@ The backend image includes `alembic.ini` and the `migrations/` directory so the 
 ### Admin login throttling
 
 Admin login failures are tracked in PostgreSQL so the limit is shared across API workers and restarts. Five failed attempts for the same normalized admin email within a 15-minute window trigger a 15-minute lockout; a successful password check clears that email's failure record. The API returns HTTP 429 with a Retry-After header while locked. This is an account-level control, not a substitute for edge-level IP/network rate limiting. Do not trust arbitrary forwarded-IP headers; configure network throttling at a trusted ingress before production. The login rate-limit table stores normalized admin email keys and must be included in the privacy and retention review.
+
+
+## Shared contributor authentication API
+
+The shared identity API now provides these versioned endpoints:
+
+- `POST /api/v1/auth/register` — public registration; role and contributor level are not accepted from the client. The server always creates a `CONTRIBUTOR` at level `0`.
+- `POST /api/v1/auth/login` — sign in with the same email or username and password across KDA clients. Returns a random opaque bearer token; only its SHA-256 hash is stored in PostgreSQL.
+- `GET /api/v1/auth/me` — returns the authenticated canonical account and permissions, never the bearer token.
+- `POST /api/v1/auth/logout` — revokes the presented session.
+
+Shared bearer sessions currently expire after 12 hours. The API checks session expiry, revocation, and account status on every authenticated request. Role changes revoke the target account's existing sessions, so the promoted user signs in again with the same credentials to receive the updated role.
+
+Legacy bcrypt credentials are verified and upgraded to Argon2id after a successful login, without changing the user's password. Public signup creates Argon2id hashes. Password hashes and raw session tokens are never returned in account responses.
+
+Admin and Super Admin accounts can authenticate through the same endpoint, but the login response does not expose privileged permissions until a recent MFA step-up exists on the session. The Admin Panel permission dependency independently enforces recent MFA on the backend. MFA enrollment and challenge APIs, one-time browser authorization-code exchange, Admin Panel BFF cookies, and legacy identity reconciliation are still not implemented. Production Admin Panel access must remain disabled until those controls are complete and reviewed.
