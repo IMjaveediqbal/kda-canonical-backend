@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import UTC, datetime
 
 import pyotp
 import pytest
@@ -237,10 +238,12 @@ def test_totp_enrollment_encrypts_secret_and_unlocks_admin_after_step_up(
     recovery_codes = verification.json()["recovery_codes"]
     assert len(recovery_codes) == 10
 
+    next_counter = int(datetime.now(UTC).timestamp()) // 30 + 1
+    next_code = pyotp.TOTP(secret).at(next_counter * 30)
     step_up = client.post(
         "/api/v1/auth/mfa/step-up",
         headers=headers,
-        json={"code": pyotp.TOTP(secret).now()},
+        json={"code": next_code},
     )
     assert step_up.status_code == 200
     assert step_up.json()["auth_strength"] == "PASSWORD+TOTP"
@@ -248,6 +251,17 @@ def test_totp_enrollment_encrypts_secret_and_unlocks_admin_after_step_up(
     profile = client.get("/api/v1/auth/me", headers=headers)
     assert "ACCESS_ADMIN_PANEL" in profile.json()["permissions"]
     assert "MANAGE_USERS" in profile.json()["permissions"]
+
+    second_login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "mfa-admin@example.com", "password": "a-long-test-password-123"},
+    )
+    replay = client.post(
+        "/api/v1/auth/mfa/step-up",
+        headers={"Authorization": f"Bearer {second_login.json()['access_token']}"},
+        json={"code": next_code},
+    )
+    assert replay.status_code == 400
 
 
 def test_recovery_code_is_single_use(
