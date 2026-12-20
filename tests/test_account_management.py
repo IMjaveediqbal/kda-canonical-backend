@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -164,5 +165,42 @@ def test_role_change_requires_reason_and_active_accounts(db_session: Session) ->
             target_id=suspended.id,
             actor_session_id=admin_session.id,
             requested_role=AccountRole.EXPERT,
+            reason="Promoted after quality review",
+        )
+
+
+def test_privileged_role_change_requires_recent_mfa_step_up(db_session: Session) -> None:
+    admin = add_account(db_session, AccountRole.ADMIN)
+    target = add_account(db_session, AccountRole.CONTRIBUTOR)
+    admin.mfa_enabled = False
+    db_session.commit()
+
+    with pytest.raises(AccountManagementError):
+        change_account_role(
+            db_session,
+            actor_id=admin.id,
+            target_id=target.id,
+            actor_session_id=uuid4(),
+            requested_role=AccountRole.VALIDATOR,
+            reason="Promoted after quality review",
+        )
+
+    admin.mfa_enabled = True
+    stale_session = UserSession(
+        user_account_id=admin.id,
+        token_hash="z" * 64,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        mfa_authenticated_at=datetime.now(UTC) - timedelta(minutes=11),
+    )
+    db_session.add(stale_session)
+    db_session.commit()
+
+    with pytest.raises(AccountManagementError):
+        change_account_role(
+            db_session,
+            actor_id=admin.id,
+            target_id=target.id,
+            actor_session_id=stale_session.id,
+            requested_role=AccountRole.VALIDATOR,
             reason="Promoted after quality review",
         )
