@@ -37,6 +37,10 @@ def upgrade() -> None:
         sa.UniqueConstraint("email", name="uq_user_accounts_email"),
         sa.UniqueConstraint("username", name="uq_user_accounts_username"),
         sa.CheckConstraint("contributor_level >= 0", name="ck_user_accounts_contributor_level_nonnegative"),
+        sa.CheckConstraint(
+            "password_hash_scheme IS NULL OR password_hash_scheme IN ('ARGON2ID', 'BCRYPT')",
+            name="ck_user_accounts_password_hash_scheme",
+        ),
     )
 
     op.create_table(
