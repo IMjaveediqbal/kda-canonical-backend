@@ -1,5 +1,4 @@
 from collections.abc import Generator
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -34,6 +33,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]
             yield db
 
     app.dependency_overrides[get_db] = override_get_db
+    app.state._test_engine = engine
     monkeypatch.setattr(
         shared_auth,
         "get_settings",
