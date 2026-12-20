@@ -5,7 +5,6 @@ Revises: 0001_initial_platform_schema
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "0002_admin_auth"
