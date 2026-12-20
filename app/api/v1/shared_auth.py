@@ -2,16 +2,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import bcrypt
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import CurrentAccount
+from app.api.dependencies import CurrentAccount, get_current_session
 from app.db import get_db
 from app.models import AccountRole, PasswordHashScheme, UserAccount, UserSession
 from app.rbac import ROLE_PERMISSIONS
 from app.schemas.shared_auth import (
     AccountProfile,
+    CurrentAccountResponse,
     PublicRegistrationRequest,
     SharedLoginRequest,
     SharedSessionResponse,
@@ -136,15 +137,15 @@ def login(
 @router.get("/me", response_model=SharedSessionResponse)
 def me(
     response: Response,
-    account: CurrentAccount,
-) -> SharedSessionResponse:
+    identity=Depends(get_current_session),
+) -> CurrentAccountResponse:
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["Pragma"] = "no-cache"
-    # Never return a bearer token from the profile endpoint.
+    account, session = identity
     permissions = ROLE_PERMISSIONS.get(account.role, frozenset())
-    return SharedSessionResponse(
-        access_token="",
-        expires_at=datetime.now(UTC),
+    if session.mfa_authenticated_at is None:
+        permissions = frozenset(p for p in permissions if p.value != "ACCESS_ADMIN_PANEL")
+    return CurrentAccountResponse(
         account=AccountProfile.model_validate(account),
         permissions=sorted(permission.value for permission in permissions),
     )
@@ -154,11 +155,11 @@ def me(
 def logout(
     response: Response,
     account: CurrentAccount,
-    authorization: Annotated[str, Depends(lambda authorization: authorization)],
+    authorization: Annotated[str | None, Header()] = None,
     db: Annotated[Session, Depends(get_db)],
 ) -> Response:
     # Resolve the presented opaque token again and revoke only that session.
-    raw_token = authorization.removeprefix("Bearer ").strip()
+    raw_token = authorization.removeprefix("Bearer ").strip() if authorization else ""
     session = db.scalar(
         select(UserSession).where(
             UserSession.user_account_id == account.id,
