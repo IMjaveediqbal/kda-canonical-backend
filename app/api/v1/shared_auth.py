@@ -134,7 +134,7 @@ def firebase_exchange(payload: FirebaseExchangeRequest, response: Response, db: 
     else:
         existing = db.scalar(select(UserAccount).where(func.lower(UserAccount.email) == email))
         if existing is not None:
-            raise HTTPException(status_code=409, detail={"code": "identity_link_required", "message": "Sign in to the existing KDA account and complete verified identity linking."})
+            raise HTTPException(status_code=409, detail={"code": "identity_link_required", "message": "Sign in to the existing KDA account, then prove both identities with POST /api/v1/auth/firebase/link."})
         display_name = str(claims.get("name") or email.split("@", 1)[0]).strip()[:160]
         if len(display_name) < 2:
             display_name = "KDA Contributor"
