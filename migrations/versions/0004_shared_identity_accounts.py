@@ -26,6 +26,7 @@ def upgrade() -> None:
         sa.Column("username", sa.String(100), nullable=True),
         sa.Column("display_name", sa.String(160), nullable=True),
         sa.Column("password_hash", sa.String(255), nullable=True),
+        sa.Column("password_hash_scheme", sa.String(24), nullable=True),
         sa.Column("role", sa.String(24), nullable=False, server_default="CONTRIBUTOR"),
         sa.Column("contributor_level", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("status", sa.String(20), nullable=False, server_default="ACTIVE"),
