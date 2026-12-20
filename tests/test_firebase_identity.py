@@ -12,12 +12,14 @@ from app.core.config import Settings
 from app.db import Base, get_db
 from app.main import app
 from app.models import (
+    AccountRole,
     AuditEvent,
     IdentityProviderLink,
+    PasswordHashScheme,
     UserAccount,
     UserSession,
 )
-from app.security import hash_session_token
+from app.security import hash_password, hash_session_token
 
 
 PROJECT_ID = "kda-test-project"
@@ -184,3 +186,139 @@ def test_firebase_verification_failure_fails_closed(
     monkeypatch.setattr(shared_auth, "verify_firebase_id_token", reject)
     response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
     assert response.status_code == 401
+
+
+def _create_canonical_password_session(
+    client: TestClient,
+    *,
+    email: str = "firebase.user@example.com",
+    role: AccountRole = AccountRole.CONTRIBUTOR,
+) -> tuple[str, str]:
+    with Session(bind=client.app.state._test_engine) as db:
+        account = UserAccount(
+            email=email,
+            display_name="Existing KDA Account",
+            role=role,
+            password_hash=hash_password("a-long-test-password-123"),
+            password_hash_scheme=PasswordHashScheme.ARGON2ID,
+        )
+        db.add(account)
+        db.commit()
+        account_id = str(account.id)
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": email, "password": "a-long-test-password-123"},
+    )
+    assert login.status_code == 200
+    return account_id, login.json()["access_token"]
+
+
+def test_firebase_link_requires_both_canonical_session_and_verified_firebase_identity(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account_id, canonical_token = _create_canonical_password_session(client)
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
+
+    linked = client.post(
+        "/api/v1/auth/firebase/link",
+        headers={"Authorization": f"Bearer {canonical_token}"},
+        json={"id_token": "x" * 120},
+    )
+    assert linked.status_code == 200
+    assert linked.json() == {
+        "linked": True,
+        "already_linked": False,
+        "account_id": account_id,
+    }
+
+    exchanged = client.post(
+        "/api/v1/auth/firebase/exchange",
+        json={"id_token": "x" * 120},
+    )
+    assert exchanged.status_code == 200
+    assert exchanged.json()["account"]["id"] == account_id
+
+    repeated = client.post(
+        "/api/v1/auth/firebase/link",
+        headers={"Authorization": f"Bearer {canonical_token}"},
+        json={"id_token": "x" * 120},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["already_linked"] is True
+
+
+def test_firebase_link_rejects_email_mismatch_and_anonymous_link_attempt(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _account_id, canonical_token = _create_canonical_password_session(
+        client,
+        email="different@example.com",
+    )
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
+    mismatch = client.post(
+        "/api/v1/auth/firebase/link",
+        headers={"Authorization": f"Bearer {canonical_token}"},
+        json={"id_token": "x" * 120},
+    )
+    assert mismatch.status_code == 409
+    assert mismatch.json()["detail"]["code"] == "identity_email_mismatch"
+
+    unauthenticated = client.post(
+        "/api/v1/auth/firebase/link",
+        json={"id_token": "x" * 120},
+    )
+    assert unauthenticated.status_code == 401
+
+
+def test_firebase_link_rejects_uid_already_owned_by_another_account(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _account_id, canonical_token = _create_canonical_password_session(client)
+    with Session(bind=client.app.state._test_engine) as db:
+        other = UserAccount(
+            email="other@example.com",
+            display_name="Other Account",
+            role=AccountRole.CONTRIBUTOR,
+        )
+        db.add(other)
+        db.flush()
+        db.add(
+            IdentityProviderLink(
+                user_account_id=other.id,
+                provider="firebase",
+                issuer=ISSUER,
+                provider_subject="firebase-uid-123",
+                verification_method="TEST_FIXTURE",
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
+    response = client.post(
+        "/api/v1/auth/firebase/link",
+        headers={"Authorization": f"Bearer {canonical_token}"},
+        json={"id_token": "x" * 120},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "identity_already_linked"
+
+
+def test_admin_firebase_link_requires_recent_mfa(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _account_id, canonical_token = _create_canonical_password_session(
+        client,
+        role=AccountRole.ADMIN,
+    )
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
+    response = client.post(
+        "/api/v1/auth/firebase/link",
+        headers={"Authorization": f"Bearer {canonical_token}"},
+        json={"id_token": "x" * 120},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "mfa_step_up_required"
