@@ -35,3 +35,8 @@ class SharedSessionResponse(BaseModel):
     expires_at: datetime
     account: AccountProfile
     permissions: list[str]
+
+
+class CurrentAccountResponse(BaseModel):
+    account: AccountProfile
+    permissions: list[str]
