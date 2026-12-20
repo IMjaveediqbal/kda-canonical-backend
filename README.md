@@ -122,3 +122,15 @@ Admin and Super Admin accounts can authenticate through the same endpoint, but t
 - `POST /api/v1/auth/mfa/step-up` — verify a TOTP or unused recovery code and mark the current session as MFA-authenticated for ten minutes.
 
 TOTP secrets are encrypted at rest using Fernet. Configure a unique `MFA_ENCRYPTION_KEY` for each environment using a managed secret store. Do not commit the key, reuse the example key, or rotate it without a planned re-encryption procedure. Five failed MFA attempts lock verification for fifteen minutes. Accepted TOTP time steps are tracked to prevent code replay. MFA does not yet include device management, MFA reset/recovery support workflows, or administrative enrollment recovery; these remain rollout tasks.
+
+
+### Firebase identity exchange (staged migration)
+
+- `POST /api/v1/auth/firebase/exchange` accepts a Firebase Authentication ID token and exchanges it for a canonical KDA bearer session.
+- The server verifies the token with Firebase Admin SDK using Application Default Credentials, checks revocation, and enforces the configured `FIREBASE_PROJECT_ID`, issuer, audience, UID/subject, and verified email.
+- Configure `FIREBASE_PROJECT_ID` and grant the backend runtime a least-privilege Firebase Admin identity. Do not put service-account JSON or private keys in the Android app, website, repository, or client environment.
+- A first-time Firebase identity with a verified email and no matching canonical account creates only a `CONTRIBUTOR` at level `0`, with a provider link and audit event.
+- If the verified email already belongs to a canonical account but the Firebase UID is not linked, the endpoint returns `identity_link_required`. It never merges accounts on email equality alone.
+- A linked Firebase UID continues to resolve to the same canonical account. Email changes on an already linked provider identity are blocked for manual reconciliation rather than silently rewriting the canonical account.
+- The exchange creates a normal 12-hour opaque canonical session; only the SHA-256 token hash is persisted. The raw Firebase ID token is never stored or logged by this endpoint.
+- This endpoint does not migrate Firebase UIDs, Room rows, queued audio, or contribution ownership. Android must retain Firebase Auth and its existing offline data ownership until a separately tested migration plan is approved.
