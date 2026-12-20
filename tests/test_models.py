@@ -69,6 +69,7 @@ def test_canonical_account_supports_all_security_roles() -> None:
     }
     assert UserAccount.__table__.c.role.default.arg == AccountRole.CONTRIBUTOR
     assert UserAccount.__table__.c.contributor_level.default.arg == 0
+    assert "password_hash_scheme" in UserAccount.__table__.columns
     assert AccountStatus.ACTIVE.value == "ACTIVE"
 
 
