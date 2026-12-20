@@ -68,6 +68,21 @@ def upgrade() -> None:
     )
     op.create_index("ix_user_sessions_account_expiry", "user_sessions", ["user_account_id", "expires_at"])
 
+    # Audit history is append-only: the database rejects updates and deletes.
+    op.execute(
+        """
+        CREATE OR REPLACE FUNCTION prevent_audit_event_mutation()
+        RETURNS trigger AS $
+        BEGIN
+            RAISE EXCEPTION 'audit_events are append-only';
+        END;
+        $ LANGUAGE plpgsql;
+        CREATE TRIGGER trg_audit_events_append_only
+        BEFORE UPDATE OR DELETE ON audit_events
+        FOR EACH ROW EXECUTE FUNCTION prevent_audit_event_mutation();
+        """
+    )
+
     op.add_column("contributors", sa.Column("user_account_id", sa.Uuid(), nullable=True))
     op.create_foreign_key(
         "fk_contributors_user_account_id",
@@ -92,6 +107,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_audit_events_append_only ON audit_events")
+    op.execute("DROP FUNCTION IF EXISTS prevent_audit_event_mutation()")
+
     op.drop_index("ix_admin_users_user_account_id", table_name="admin_users")
     op.drop_constraint("fk_admin_users_user_account_id", "admin_users", type_="foreignkey")
     op.drop_column("admin_users", "user_account_id")
