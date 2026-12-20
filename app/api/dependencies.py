@@ -1,5 +1,6 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Callable
+from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy import select
