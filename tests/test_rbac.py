@@ -1,5 +1,12 @@
 from app.models import AccountRole
-from app.rbac import Permission, can_assign_role, can_change_user_role, has_permission, parse_role, valid_role_change_reason
+from app.rbac import (
+    Permission,
+    can_assign_role,
+    can_change_user_role,
+    has_permission,
+    parse_role,
+    valid_role_change_reason,
+)
 
 
 def test_public_contributor_permissions_are_minimal() -> None:
