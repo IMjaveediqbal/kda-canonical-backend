@@ -10,11 +10,30 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import CurrentAccount, get_current_session
 from app.core.config import get_settings
 from app.db import get_db
-from app.models import AccountRole, AccountStatus, AuditEvent, IdentityProviderLink, PasswordHashScheme, UserAccount, UserSession
+from app.models import (
+    AccountRole,
+    AccountStatus,
+    AuditEvent,
+    IdentityProviderLink,
+    PasswordHashScheme,
+    UserAccount,
+    UserSession,
+)
 from app.rbac import ROLE_PERMISSIONS, Permission
 from app.schemas.firebase_identity import FirebaseExchangeRequest
-from app.schemas.shared_auth import AccountProfile, CurrentAccountResponse, PublicRegistrationRequest, SharedLoginRequest, SharedSessionResponse
-from app.security import create_session_token, hash_password, hash_session_token, verify_login_password
+from app.schemas.shared_auth import (
+    AccountProfile,
+    CurrentAccountResponse,
+    PublicRegistrationRequest,
+    SharedLoginRequest,
+    SharedSessionResponse,
+)
+from app.security import (
+    create_session_token,
+    hash_password,
+    hash_session_token,
+    verify_login_password,
+)
 from app.security_rate_limit import clear_login_failures, login_is_locked, record_failed_login
 from app.services.account_management import AccountManagementError, register_contributor_account
 from app.services.firebase_identity import verify_firebase_id_token
