@@ -162,6 +162,121 @@ def firebase_exchange(payload: FirebaseExchangeRequest, response: Response, db: 
     return _session_response(raw_token, expires_at, account)
 
 
+@router.post("/firebase/link")
+def link_firebase_identity(
+    payload: FirebaseExchangeRequest,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    identity: tuple[UserAccount, UserSession] = Depends(get_current_session),
+) -> dict[str, str | bool]:
+    """Link a verified Firebase UID only after canonical-session proof."""
+    account, session = identity
+    if account.role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN}:
+        verified_at = session.mfa_authenticated_at
+        if verified_at is not None and verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=UTC)
+        if verified_at is None or verified_at < datetime.now(UTC) - timedelta(minutes=10):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "mfa_step_up_required"},
+            )
+
+    project_id = get_settings().firebase_project_id
+    if not project_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "firebase_identity_unavailable"},
+        )
+    try:
+        claims = verify_firebase_id_token(payload.id_token.get_secret_value())
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "firebase_identity_unavailable"},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "invalid_firebase_identity"},
+        ) from exc
+
+    uid = claims.get("uid")
+    email = str(claims.get("email") or "").strip().lower()
+    issuer = f"https://securetoken.google.com/{project_id}"
+    if (
+        not uid
+        or claims.get("sub") != uid
+        or claims.get("aud") != project_id
+        or claims.get("iss") != issuer
+        or claims.get("email_verified") is not True
+        or not email
+        or len(email) > 320
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "invalid_firebase_identity"},
+        )
+    if not account.email or account.email.lower() != email:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "identity_email_mismatch"},
+        )
+
+    existing = db.scalar(
+        select(IdentityProviderLink).where(
+            IdentityProviderLink.provider == "firebase",
+            IdentityProviderLink.issuer == issuer,
+            IdentityProviderLink.provider_subject == uid,
+        )
+    )
+    if existing is not None:
+        if existing.user_account_id == account.id:
+            response.headers["Cache-Control"] = "no-store, private"
+            return {"linked": True, "already_linked": True, "account_id": str(account.id)}
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "identity_already_linked"},
+        )
+
+    db.add(
+        IdentityProviderLink(
+            user_account_id=account.id,
+            provider="firebase",
+            issuer=issuer,
+            provider_subject=uid,
+            linked_by=str(account.id),
+            verification_method="CANONICAL_SESSION+FIREBASE_ADMIN_ID_TOKEN",
+            provenance={"project_id": project_id, "email_verified": True},
+        )
+    )
+    db.add(
+        AuditEvent(
+            actor_type="USER_ACCOUNT",
+            actor_id=str(account.id),
+            action="IDENTITY_PROVIDER_LINKED",
+            resource_type="USER_ACCOUNT",
+            resource_id=str(account.id),
+            event_metadata={
+                "provider": "firebase",
+                "issuer": issuer,
+                "provider_subject": uid,
+                "verification_method": "CANONICAL_SESSION+FIREBASE_ADMIN_ID_TOKEN",
+            },
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "identity_already_linked"},
+        ) from exc
+
+    response.headers["Cache-Control"] = "no-store, private"
+    return {"linked": True, "already_linked": False, "account_id": str(account.id)}
+
+
 @router.get("/me", response_model=CurrentAccountResponse)
 def me(response: Response, identity: tuple[UserAccount, UserSession] = Depends(get_current_session)) -> CurrentAccountResponse:
     response.headers["Cache-Control"] = "no-store, private"
