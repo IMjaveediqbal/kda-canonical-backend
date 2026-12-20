@@ -103,7 +103,7 @@ def test_login_by_email_is_case_insensitive(client: TestClient) -> None:
     )
     response = client.post(
         "/api/v1/auth/login",
-        json={"identifier": "EMAIL@EXAMPLE.TEST", "password": "a-long-test-password-123"},
+        json={"identifier": "EMAIL@EXAMPLE.COM", "password": "a-long-test-password-123"},
     )
     assert response.status_code == 200
 
