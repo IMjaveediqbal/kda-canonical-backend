@@ -8,12 +8,17 @@ from sqlalchemy.orm import Session
 from app.db import Base
 from app.models import (
     AccountRole,
+    PasswordHashScheme,
     AccountStatus,
     AuditEvent,
     UserAccount,
     UserSession,
 )
-from app.services.account_management import AccountManagementError, change_account_role
+from app.services.account_management import (
+    AccountManagementError,
+    change_account_role,
+    register_contributor_account,
+)
 
 
 @pytest.fixture()
@@ -203,4 +208,54 @@ def test_privileged_role_change_requires_recent_mfa_step_up(db_session: Session)
             actor_session_id=stale_session.id,
             requested_role=AccountRole.VALIDATOR,
             reason="Promoted after quality review",
+        )
+
+
+def test_public_registration_always_creates_contributor_level_zero(db_session: Session) -> None:
+    account = register_contributor_account(
+        db_session,
+        email="New.User@Example.test",
+        username="NewUser",
+        display_name="New Contributor",
+        password_hash="$2b$12$examplehash",
+        password_hash_scheme=PasswordHashScheme.BCRYPT,
+        identity_link={
+            "provider": "firebase",
+            "issuer": "https://securetoken.google.com/kda-project",
+            "provider_subject": "firebase-uid-123",
+            "verification_method": "verified_id_token",
+        },
+    )
+
+    assert account.email == "new.user@example.test"
+    assert account.username == "newuser"
+    assert account.role == AccountRole.CONTRIBUTOR
+    assert account.contributor_level == 0
+    assert account.password_hash_scheme == PasswordHashScheme.BCRYPT
+    assert len(account.identity_links) == 1
+    event = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.action == "USER_ACCOUNT_REGISTERED")
+    )
+    assert event is not None
+    assert event.event_metadata == {"role": "CONTRIBUTOR", "contributor_level": 0}
+
+
+def test_public_registration_rejects_duplicate_email_and_missing_hash_scheme(db_session: Session) -> None:
+    register_contributor_account(
+        db_session,
+        email="duplicate@example.test",
+        display_name="First User",
+    )
+    with pytest.raises(AccountManagementError):
+        register_contributor_account(
+            db_session,
+            email="DUPLICATE@example.test",
+            display_name="Second User",
+        )
+    with pytest.raises(AccountManagementError):
+        register_contributor_account(
+            db_session,
+            email="hash@example.test",
+            display_name="Hash User",
+            password_hash="not-a-real-hash",
         )
