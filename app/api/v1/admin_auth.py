@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db import get_db
 from app.models import AdminSession, AdminUser
-from app.security_rate_limit import clear_login_failures, login_is_locked, record_failed_login
 from app.schemas.admin_auth import AdminIdentity, AdminLoginRequest, AdminSessionResponse
 from app.security import create_session_token, hash_session_token, verify_login_password
+from app.security_rate_limit import clear_login_failures, login_is_locked, record_failed_login
 
 # Transitional legacy endpoint. The target Admin Panel must authenticate the
 # same UserAccount used by contributors through the shared identity service.
@@ -32,12 +32,12 @@ def _session_is_valid(session: AdminSession | None, admin: AdminUser | None) -> 
         return False
     expires_at = session.expires_at
     if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
     return expires_at > datetime.now(timezone.utc)
 
 def _current_session(
+    db: Annotated[Session, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
-    db: Session = Depends(get_db),
 ) -> tuple[AdminUser, AdminSession]:
     if not authorization or not authorization.startswith("Bearer "):
         raise _unauthorized()
@@ -60,7 +60,7 @@ def _current_session(
 def login(
     payload: AdminLoginRequest,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ) -> AdminSessionResponse:
     normalized_email = payload.email.lower()
     if login_is_locked(db, normalized_email):
@@ -102,7 +102,7 @@ def login(
 @router.get("/me", response_model=AdminIdentity)
 def me(
     response: Response,
-    identity: tuple[AdminUser, AdminSession] = Depends(_current_session),
+    identity: Annotated[tuple[AdminUser, AdminSession], Depends(_current_session)],
 ) -> AdminIdentity:
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["Pragma"] = "no-cache"
