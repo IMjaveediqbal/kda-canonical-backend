@@ -27,34 +27,55 @@ def db_session():
 
 
 def add_account(db: Session, role: AccountRole, status: AccountStatus = AccountStatus.ACTIVE) -> UserAccount:
-    account = UserAccount(role=role, status=status, display_name=role.value)
+    account = UserAccount(
+        role=role,
+        status=status,
+        display_name=role.value,
+        mfa_enabled=role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN},
+    )
     db.add(account)
     db.flush()
     return account
 
 
+def add_mfa_session(db: Session, account: UserAccount, token_char: str) -> UserSession:
+    now = datetime.now(UTC)
+    session = UserSession(
+        user_account_id=account.id,
+        token_hash=token_char * 64,
+        expires_at=now + timedelta(hours=1),
+        mfa_authenticated_at=now,
+        auth_strength="PASSWORD+MFA",
+    )
+    db.add(session)
+    db.flush()
+    return session
+
+
 def test_admin_promotes_existing_contributor_and_revokes_sessions(db_session: Session) -> None:
     actor = add_account(db_session, AccountRole.ADMIN)
     target = add_account(db_session, AccountRole.CONTRIBUTOR)
-    session = UserSession(
+    actor_session = add_mfa_session(db_session, actor, "b")
+    target_session = UserSession(
         user_account_id=target.id,
         token_hash="a" * 64,
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
-    db_session.add(session)
+    db_session.add(target_session)
     db_session.commit()
 
     updated = change_account_role(
         db_session,
         actor_id=actor.id,
         target_id=target.id,
+        actor_session_id=actor_session.id,
         requested_role=AccountRole.VALIDATOR,
         reason="Promoted after quality review",
         request_id="req-123",
     )
 
     assert updated.role == AccountRole.VALIDATOR
-    assert db_session.get(UserSession, session.id).revoked_at is not None
+    assert db_session.get(UserSession, target_session.id).revoked_at is not None
     event = db_session.scalar(select(AuditEvent).where(AuditEvent.action == "USER_ROLE_CHANGED"))
     assert event is not None
     assert event.actor_id == str(actor.id)
@@ -68,6 +89,8 @@ def test_only_super_admin_can_appoint_admin(db_session: Session) -> None:
     admin = add_account(db_session, AccountRole.ADMIN)
     super_admin = add_account(db_session, AccountRole.SUPER_ADMIN)
     target = add_account(db_session, AccountRole.CONTRIBUTOR)
+    admin_session = add_mfa_session(db_session, admin, "c")
+    super_session = add_mfa_session(db_session, super_admin, "d")
     db_session.commit()
 
     with pytest.raises(AccountManagementError):
@@ -75,6 +98,7 @@ def test_only_super_admin_can_appoint_admin(db_session: Session) -> None:
             db_session,
             actor_id=admin.id,
             target_id=target.id,
+            actor_session_id=admin_session.id,
             requested_role=AccountRole.ADMIN,
             reason="Approved administrator",
         )
@@ -83,6 +107,7 @@ def test_only_super_admin_can_appoint_admin(db_session: Session) -> None:
         db_session,
         actor_id=super_admin.id,
         target_id=target.id,
+        actor_session_id=super_session.id,
         requested_role=AccountRole.ADMIN,
         reason="Approved administrator",
     )
@@ -92,6 +117,7 @@ def test_only_super_admin_can_appoint_admin(db_session: Session) -> None:
 def test_self_promotion_and_super_admin_grant_are_denied(db_session: Session) -> None:
     super_admin = add_account(db_session, AccountRole.SUPER_ADMIN)
     contributor = add_account(db_session, AccountRole.CONTRIBUTOR)
+    super_session = add_mfa_session(db_session, super_admin, "e")
     db_session.commit()
 
     with pytest.raises(AccountManagementError):
@@ -99,6 +125,7 @@ def test_self_promotion_and_super_admin_grant_are_denied(db_session: Session) ->
             db_session,
             actor_id=contributor.id,
             target_id=contributor.id,
+            actor_session_id=super_session.id,
             requested_role=AccountRole.ADMIN,
             reason="Self promotion attempt",
         )
@@ -117,6 +144,7 @@ def test_role_change_requires_reason_and_active_accounts(db_session: Session) ->
     admin = add_account(db_session, AccountRole.ADMIN)
     target = add_account(db_session, AccountRole.CONTRIBUTOR)
     suspended = add_account(db_session, AccountRole.CONTRIBUTOR, AccountStatus.SUSPENDED)
+    admin_session = add_mfa_session(db_session, admin, "f")
     db_session.commit()
 
     with pytest.raises(AccountManagementError):
@@ -124,6 +152,7 @@ def test_role_change_requires_reason_and_active_accounts(db_session: Session) ->
             db_session,
             actor_id=admin.id,
             target_id=target.id,
+            actor_session_id=admin_session.id,
             requested_role=AccountRole.EXPERT,
             reason="no",
         )
@@ -133,6 +162,7 @@ def test_role_change_requires_reason_and_active_accounts(db_session: Session) ->
             db_session,
             actor_id=admin.id,
             target_id=suspended.id,
+            actor_session_id=admin_session.id,
             requested_role=AccountRole.EXPERT,
             reason="Promoted after quality review",
         )
