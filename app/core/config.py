@@ -18,6 +18,7 @@ class Settings(BaseSettings):
         default="postgresql+psycopg://kda:kda_local_dev_only@localhost:5432/kda"
     )
     log_level: str = "INFO"
+    mfa_encryption_key: str | None = None
 
 
 @lru_cache
