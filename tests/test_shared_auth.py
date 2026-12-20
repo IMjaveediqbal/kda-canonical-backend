@@ -10,7 +10,7 @@ from app.api.v1 import shared_auth
 from app.db import Base, get_db
 from app.main import app
 from app.models import AccountRole, PasswordHashScheme, UserAccount, UserSession
-from app.security import hash_session_token
+from app.security import hash_password, hash_session_token
 
 
 @pytest.fixture()
@@ -147,3 +147,33 @@ def test_expired_or_unknown_bearer_tokens_are_denied(client: TestClient) -> None
         headers={"Authorization": "Bearer definitely-not-a-real-token"},
     )
     assert response.status_code == 401
+
+
+def test_admin_uses_same_login_but_gets_no_admin_permissions_before_mfa(client: TestClient) -> None:
+    with Session(bind=client.app.state._test_engine) as db:
+        account = UserAccount(
+            email="admin@example.com",
+            display_name="Operational Admin",
+            role=AccountRole.ADMIN,
+            mfa_enabled=True,
+            password_hash=hash_password("a-long-test-password-123"),
+            password_hash_scheme=PasswordHashScheme.ARGON2ID,
+        )
+        db.add(account)
+        db.commit()
+        account_id = account.id
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "admin@example.com", "password": "a-long-test-password-123"},
+    )
+    assert login.status_code == 200
+    assert login.json()["account"]["id"] == str(account_id)
+    assert login.json()["permissions"] == ["CONTRIBUTE"]
+
+    profile = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert profile.status_code == 200
+    assert profile.json()["permissions"] == ["CONTRIBUTE"]
