@@ -66,11 +66,11 @@ def test_admin_session_validation_rejects_expired_revoked_and_disabled() -> None
 
 
 def test_admin_session_validation_normalizes_naive_expiry() -> None:
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
 
     from app.api.v1.admin_auth import _session_is_valid
 
-    expiry = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(tzinfo=None)
+    expiry = (datetime.now(UTC) + timedelta(minutes=5)).replace(tzinfo=None)
     session = SimpleNamespace(revoked_at=None, expires_at=expiry)
     assert _session_is_valid(session, SimpleNamespace(is_active=True))
