@@ -73,7 +73,8 @@ def require_permission(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"code": "permission_denied", "permission": permission.value},
             )
-        if require_recent_mfa or account.role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN}:
+        privileged_admin = account.role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN}
+        if require_recent_mfa or (privileged_admin and permission != Permission.CONTRIBUTE):
             verified_at = session.mfa_authenticated_at
             if verified_at is not None and verified_at.tzinfo is None:
                 verified_at = verified_at.replace(tzinfo=UTC)
