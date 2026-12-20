@@ -43,9 +43,12 @@ def _verify_account_password(password: str, account: UserAccount | None) -> bool
         return verify_login_password(password, None)
     if account.password_hash_scheme == PasswordHashScheme.BCRYPT:
         try:
-            return bcrypt.checkpw(password.encode("utf-8"), account.password_hash.encode("utf-8"))
+            valid = bcrypt.checkpw(password.encode("utf-8"), account.password_hash.encode("utf-8"))
         except (ValueError, TypeError):
-            return False
+            valid = False
+        if not valid:
+            verify_login_password(password, None)
+        return valid
     if account.password_hash_scheme == PasswordHashScheme.ARGON2ID:
         return verify_login_password(password, account.password_hash)
     # Provider-only or unknown credential schemes fail closed.
