@@ -270,6 +270,12 @@ class UserAccount(Base):
     )
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    mfa_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
+    mfa_pending_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
+    mfa_pending_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mfa_recovery_code_hashes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    mfa_failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mfa_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
