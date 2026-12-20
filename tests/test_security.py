@@ -46,12 +46,12 @@ def test_login_rate_limit_policy_is_bounded() -> None:
 
 
 def test_admin_session_validation_rejects_expired_revoked_and_disabled() -> None:
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
 
     from app.api.v1.admin_auth import _session_is_valid
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     admin = SimpleNamespace(is_active=True)
     valid = SimpleNamespace(revoked_at=None, expires_at=now + timedelta(minutes=5))
     assert _session_is_valid(valid, admin)
