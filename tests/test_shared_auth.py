@@ -40,7 +40,7 @@ def test_public_signup_ignores_client_role_and_starts_at_contributor(client: Tes
     response = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "New.User@example.test",
+            "email": "New.User@example.com",
             "username": "NewUser",
             "display_name": "New Contributor",
             "password": "a-long-test-password-123",
@@ -50,7 +50,7 @@ def test_public_signup_ignores_client_role_and_starts_at_contributor(client: Tes
     )
     assert response.status_code == 201
     body = response.json()
-    assert body["email"] == "new.user@example.test"
+    assert body["email"] == "new.user@example.com"
     assert body["username"] == "newuser"
     assert body["role"] == "CONTRIBUTOR"
     assert body["contributor_level"] == 0
@@ -62,7 +62,7 @@ def test_same_account_logs_in_by_email_or_username_and_can_logout(client: TestCl
     registered = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "same@example.test",
+            "email": "same@example.com",
             "username": "sameuser",
             "display_name": "Same User",
             "password": "a-long-test-password-123",
@@ -96,7 +96,7 @@ def test_login_by_email_is_case_insensitive(client: TestClient) -> None:
     client.post(
         "/api/v1/auth/register",
         json={
-            "email": "email@example.test",
+            "email": "email@example.com",
             "display_name": "Email User",
             "password": "a-long-test-password-123",
         },
@@ -113,7 +113,7 @@ def test_legacy_bcrypt_password_is_upgraded_after_successful_login(client: TestC
 
     with Session(bind=client.app.state._test_engine) as db:
         account = UserAccount(
-            email="legacy@example.test",
+            email="legacy@example.com",
             display_name="Legacy User",
             role=AccountRole.CONTRIBUTOR,
             password_hash=bcrypt.hashpw(
@@ -127,7 +127,7 @@ def test_legacy_bcrypt_password_is_upgraded_after_successful_login(client: TestC
 
     response = client.post(
         "/api/v1/auth/login",
-        json={"identifier": "legacy@example.test", "password": "a-long-test-password-123"},
+        json={"identifier": "legacy@example.com", "password": "a-long-test-password-123"},
     )
     assert response.status_code == 200
     with Session(bind=client.app.state._test_engine) as db:
