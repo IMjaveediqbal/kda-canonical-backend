@@ -1,6 +1,6 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import case, select, update
+from sqlalchemy import case, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,7 @@ LOCKOUT_MINUTES = 15
 
 def login_is_locked(db: Session, email: str) -> bool:
     record = db.get(AdminLoginRateLimit, email)
-    return bool(record and record.locked_until and record.locked_until > datetime.now(timezone.utc))
+    return bool(record and record.locked_until and record.locked_until > datetime.now(UTC))
 
 
 def record_failed_login(db: Session, email: str) -> None:
