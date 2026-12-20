@@ -82,7 +82,7 @@ def login(
         )
 
     raw_token = create_session_token()
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)
+    expires_at = datetime.now(UTC) + timedelta(hours=SESSION_HOURS)
     db.add(
         AdminSession(
             admin_user_id=admin.id,
@@ -116,7 +116,7 @@ def logout(
     identity: Annotated[tuple[AdminUser, AdminSession], Depends(_current_session)],
     db: Annotated[Session, Depends(get_db)],
 ) -> Response:
-    identity[1].revoked_at = datetime.now(timezone.utc)
+    identity[1].revoked_at = datetime.now(UTC)
     db.commit()
     response.headers["Cache-Control"] = "no-store, private"
     return response
