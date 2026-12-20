@@ -176,4 +176,5 @@ def logout(
         session.revoked_at = datetime.now(UTC)
         db.commit()
     response.headers["Cache-Control"] = "no-store, private"
+    response.status_code = status.HTTP_204_NO_CONTENT
     return response
