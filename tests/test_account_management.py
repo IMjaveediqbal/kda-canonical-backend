@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -135,6 +134,7 @@ def test_self_promotion_and_super_admin_grant_are_denied(db_session: Session) ->
             db_session,
             actor_id=super_admin.id,
             target_id=contributor.id,
+            actor_session_id=super_session.id,
             requested_role=AccountRole.SUPER_ADMIN,
             reason="Attempted root grant",
         )
