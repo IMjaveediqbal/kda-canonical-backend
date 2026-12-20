@@ -16,13 +16,16 @@ def _firebase_app():
     if not project_id:
         raise RuntimeError("FIREBASE_PROJECT_ID is not configured")
     try:
-        return get_app()
+        app = get_app()
     except ValueError:
         # Uses Application Default Credentials in the server environment.
-        return initialize_app(
+        app = initialize_app(
             credential=credentials.ApplicationDefault(),
             options={"projectId": project_id},
         )
+    if app.project_id != project_id:
+        raise RuntimeError("Firebase Admin credentials target a different project")
+    return app
 
 
 def verify_firebase_id_token(id_token: str) -> dict[str, Any]:
