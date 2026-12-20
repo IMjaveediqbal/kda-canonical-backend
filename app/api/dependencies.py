@@ -17,10 +17,10 @@ def unauthorized() -> HTTPException:
     )
 
 
-def get_current_account(
+def get_current_session(
     db: Annotated[Session, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
-) -> UserAccount:
+) -> tuple[UserAccount, UserSession]:
     if not authorization or not authorization.startswith("Bearer "):
         raise unauthorized()
     raw_token = authorization.removeprefix("Bearer ").strip()
@@ -45,7 +45,13 @@ def get_current_account(
         expires_at = expires_at.replace(tzinfo=UTC)
     if expires_at <= datetime.now(UTC):
         raise unauthorized()
-    return account
+    return account, session
+
+
+def get_current_account(
+    identity: tuple[UserAccount, UserSession] = Depends(get_current_session),
+) -> UserAccount:
+    return identity[0]
 
 
 CurrentAccount = Annotated[UserAccount, Depends(get_current_account)]
