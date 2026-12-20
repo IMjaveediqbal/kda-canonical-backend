@@ -33,7 +33,8 @@ def _session_is_valid(session: AdminSession | None, admin: AdminUser | None) -> 
     expires_at = session.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
-    return expires_at > datetime.now(timezone.utc)
+    return expires_at > datetime.now(UTC)
+
 
 def _current_session(
     db: Annotated[Session, Depends(get_db)],
@@ -112,8 +113,8 @@ def me(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
     response: Response,
-    identity: tuple[AdminUser, AdminSession] = Depends(_current_session),
-    db: Session = Depends(get_db),
+    identity: Annotated[tuple[AdminUser, AdminSession], Depends(_current_session)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> Response:
     identity[1].revoked_at = datetime.now(timezone.utc)
     db.commit()
