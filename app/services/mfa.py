@@ -72,7 +72,7 @@ def begin_mfa_enrollment(
     account: UserAccount,
     session: UserSession,
     issuer: str = "Khowar Dataset",
-) -> dict[str, str]:
+) -> dict[str, str | int]:
     now = datetime.now(UTC)
     if _aware(session.created_at) < now - timedelta(minutes=5):
         raise MFAError("Sign in again before starting MFA enrollment.")
