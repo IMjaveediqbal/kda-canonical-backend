@@ -18,7 +18,7 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, encoded_hash: str) -> bool:
     try:
         return _password_hash.verify(password, encoded_hash)
-    except Exception:
+    except Exception:  # noqa: BLE001 - malformed/unknown stored hash must fail as an auth miss.
         return False
 
 
