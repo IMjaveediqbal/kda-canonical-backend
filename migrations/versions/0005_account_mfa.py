@@ -17,6 +17,7 @@ def upgrade() -> None:
     op.add_column("user_accounts", sa.Column("mfa_secret_encrypted", sa.String(512), nullable=True))
     op.add_column("user_accounts", sa.Column("mfa_pending_secret_encrypted", sa.String(512), nullable=True))
     op.add_column("user_accounts", sa.Column("mfa_pending_expires_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("user_accounts", sa.Column("mfa_last_totp_counter", sa.BigInteger(), nullable=True))
     op.add_column(
         "user_accounts",
         sa.Column("mfa_recovery_code_hashes", sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
@@ -38,6 +39,7 @@ def downgrade() -> None:
     op.drop_column("user_accounts", "mfa_locked_until")
     op.drop_column("user_accounts", "mfa_failed_attempts")
     op.drop_column("user_accounts", "mfa_recovery_code_hashes")
+    op.drop_column("user_accounts", "mfa_last_totp_counter")
     op.drop_column("user_accounts", "mfa_pending_expires_at")
     op.drop_column("user_accounts", "mfa_pending_secret_encrypted")
     op.drop_column("user_accounts", "mfa_secret_encrypted")
