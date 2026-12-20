@@ -1,0 +1,183 @@
+"""Encrypted TOTP MFA enrollment, recovery, and session step-up."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from datetime import UTC, datetime, timedelta
+
+import pyotp
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models import AuditEvent, UserAccount, UserSession
+
+
+class MFAError(Exception):
+    """Expected MFA rejection safe to map to an API response."""
+
+
+def _fernet() -> Fernet:
+    key = get_settings().mfa_encryption_key
+    if not key:
+        raise MFAError("MFA encryption is not configured.")
+    try:
+        return Fernet(key.encode("ascii"))
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise MFAError("MFA encryption key is invalid.") from exc
+
+
+def _encrypt(secret: str) -> str:
+    return _fernet().encrypt(secret.encode("utf-8")).decode("ascii")
+
+
+def _decrypt(encrypted_secret: str) -> str:
+    try:
+        return _fernet().decrypt(encrypted_secret.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeEncodeError) as exc:
+        raise MFAError("Stored MFA secret could not be decrypted.") from exc
+
+
+def _aware(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def _ensure_not_locked(account: UserAccount, now: datetime) -> None:
+    if account.mfa_locked_until and _aware(account.mfa_locked_until) > now:
+        raise MFAError("MFA verification is temporarily locked. Try again later.")
+
+
+def _record_failed_attempt(db: Session, account: UserAccount, now: datetime) -> None:
+    account.mfa_failed_attempts += 1
+    if account.mfa_failed_attempts >= 5:
+        account.mfa_locked_until = now + timedelta(minutes=15)
+    db.commit()
+
+
+def _reset_failed_attempts(account: UserAccount) -> None:
+    account.mfa_failed_attempts = 0
+    account.mfa_locked_until = None
+
+
+def begin_mfa_enrollment(
+    db: Session,
+    *,
+    account: UserAccount,
+    session: UserSession,
+    issuer: str = "Khowar Dataset",
+) -> dict[str, str]:
+    now = datetime.now(UTC)
+    if _aware(session.created_at) < now - timedelta(minutes=5):
+        raise MFAError("Sign in again before starting MFA enrollment.")
+    if account.mfa_enabled:
+        raise MFAError("MFA is already enabled for this account.")
+    secret = pyotp.random_base32()
+    account.mfa_pending_secret_encrypted = _encrypt(secret)
+    account.mfa_pending_expires_at = now + timedelta(minutes=10)
+    _reset_failed_attempts(account)
+    db.commit()
+    label = account.email or account.username or str(account.id)
+    uri = pyotp.TOTP(secret).provisioning_uri(name=label, issuer_name=issuer)
+    return {"secret": secret, "otpauth_uri": uri, "expires_in_seconds": "600"}
+
+
+def _valid_totp(secret: str, code: str, now: datetime) -> bool:
+    normalized = code.strip().replace(" ", "")
+    if len(normalized) != 6 or not normalized.isdigit():
+        return False
+    return pyotp.TOTP(secret).verify(normalized, for_time=now, valid_window=1)
+
+
+def verify_mfa_enrollment(
+    db: Session,
+    *,
+    account_id: object,
+    code: str,
+) -> list[str]:
+    account = db.scalar(select(UserAccount).where(UserAccount.id == account_id).with_for_update())
+    if account is None or not account.mfa_pending_secret_encrypted or not account.mfa_pending_expires_at:
+        raise MFAError("No active MFA enrollment was found.")
+    now = datetime.now(UTC)
+    _ensure_not_locked(account, now)
+    if _aware(account.mfa_pending_expires_at) <= now:
+        account.mfa_pending_secret_encrypted = None
+        account.mfa_pending_expires_at = None
+        db.commit()
+        raise MFAError("MFA enrollment expired. Start again.")
+    secret = _decrypt(account.mfa_pending_secret_encrypted)
+    if not _valid_totp(secret, code, now):
+        _record_failed_attempt(db, account, now)
+        raise MFAError("Invalid verification code.")
+
+    recovery_codes = [secrets.token_urlsafe(10) for _ in range(10)]
+    account.mfa_secret_encrypted = account.mfa_pending_secret_encrypted
+    account.mfa_pending_secret_encrypted = None
+    account.mfa_pending_expires_at = None
+    account.mfa_recovery_code_hashes = [
+        hashlib.sha256(value.encode("utf-8")).hexdigest() for value in recovery_codes
+    ]
+    account.mfa_enabled = True
+    _reset_failed_attempts(account)
+    db.add(
+        AuditEvent(
+            actor_type="USER_ACCOUNT",
+            actor_id=str(account.id),
+            action="MFA_ENABLED",
+            resource_type="USER_ACCOUNT",
+            resource_id=str(account.id),
+            event_metadata={"method": "TOTP", "recovery_codes_issued": len(recovery_codes)},
+        )
+    )
+    db.commit()
+    return recovery_codes
+
+
+def step_up_session_with_mfa(
+    db: Session,
+    *,
+    account: UserAccount,
+    session: UserSession,
+    code: str,
+) -> datetime:
+    now = datetime.now(UTC)
+    _ensure_not_locked(account, now)
+    if not account.mfa_enabled or not account.mfa_secret_encrypted:
+        raise MFAError("MFA is not enabled for this account.")
+
+    secret = _decrypt(account.mfa_secret_encrypted)
+    valid = _valid_totp(secret, code, now)
+    auth_strength = "PASSWORD+TOTP"
+    if not valid:
+        supplied_hash = hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
+        matched_index = next(
+            (
+                index
+                for index, stored_hash in enumerate(account.mfa_recovery_code_hashes)
+                if hmac.compare_digest(supplied_hash, stored_hash)
+            ),
+            None,
+        )
+        if matched_index is None:
+            _record_failed_attempt(db, account, now)
+            raise MFAError("Invalid verification code or recovery code.")
+        account.mfa_recovery_code_hashes.pop(matched_index)
+        auth_strength = "PASSWORD+RECOVERY_CODE"
+
+    _reset_failed_attempts(account)
+    session.mfa_authenticated_at = now
+    session.auth_strength = auth_strength
+    db.add(
+        AuditEvent(
+            actor_type="USER_ACCOUNT",
+            actor_id=str(account.id),
+            action="MFA_STEP_UP",
+            resource_type="USER_SESSION",
+            resource_id=str(session.id),
+            event_metadata={"method": auth_strength},
+        )
+    )
+    db.commit()
+    return now
