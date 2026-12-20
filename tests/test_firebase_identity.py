@@ -11,7 +11,12 @@ from app.api.v1 import shared_auth
 from app.core.config import Settings
 from app.db import Base, get_db
 from app.main import app
-from app.models import AuditEvent, IdentityProviderLink, UserAccount, UserSession
+from app.models import (
+    AuditEvent,
+    IdentityProviderLink,
+    UserAccount,
+    UserSession,
+)
 from app.security import hash_session_token
 
 
