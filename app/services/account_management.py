@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -27,6 +27,7 @@ def change_account_role(
     *,
     actor_id: UUID,
     target_id: UUID,
+    actor_session_id: UUID,
     requested_role: AccountRole,
     reason: str,
     request_id: str | None = None,
@@ -48,6 +49,27 @@ def change_account_role(
         if actor.status != AccountStatus.ACTIVE:
             raise AccountManagementError("Acting account is not active.")
 
+        now = datetime.now(UTC)
+        if actor.role in {AccountRole.ADMIN, AccountRole.SUPER_ADMIN}:
+            if not actor.mfa_enabled:
+                raise AccountManagementError("MFA must be enabled for privileged role changes.")
+            actor_session = db.scalar(
+                select(UserSession)
+                .where(
+                    UserSession.id == actor_session_id,
+                    UserSession.user_account_id == actor.id,
+                    UserSession.revoked_at.is_(None),
+                    UserSession.expires_at > now,
+                )
+                .with_for_update()
+            )
+            if (
+                actor_session is None
+                or actor_session.mfa_authenticated_at is None
+                or actor_session.mfa_authenticated_at < now - timedelta(minutes=10)
+            ):
+                raise AccountManagementError("Recent MFA step-up is required.")
+
         target = db.scalar(
             select(UserAccount).where(UserAccount.id == target_id).with_for_update()
         )
@@ -68,7 +90,6 @@ def change_account_role(
 
         previous_role = target.role
         target.role = requested_role
-        now = datetime.now(UTC)
         db.execute(
             update(UserSession)
             .where(
