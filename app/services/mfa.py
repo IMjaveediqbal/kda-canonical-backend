@@ -20,14 +20,18 @@ class MFAError(Exception):
     """Expected MFA rejection safe to map to an API response."""
 
 
+class MFAConfigurationError(MFAError):
+    """MFA cannot run because its encryption key is unavailable or invalid."""
+
+
 def _fernet() -> Fernet:
     key = get_settings().mfa_encryption_key
     if not key:
-        raise MFAError("MFA encryption is not configured.")
+        raise MFAConfigurationError("MFA encryption is not configured.")
     try:
         return Fernet(key.encode("ascii"))
     except (ValueError, UnicodeEncodeError) as exc:
-        raise MFAError("MFA encryption key is invalid.") from exc
+        raise MFAConfigurationError("MFA encryption key is invalid.") from exc
 
 
 def _encrypt(secret: str) -> str:
@@ -38,7 +42,7 @@ def _decrypt(encrypted_secret: str) -> str:
     try:
         return _fernet().decrypt(encrypted_secret.encode("ascii")).decode("utf-8")
     except (InvalidToken, ValueError, UnicodeEncodeError) as exc:
-        raise MFAError("Stored MFA secret could not be decrypted.") from exc
+        raise MFAConfigurationError("Stored MFA secret could not be decrypted.") from exc
 
 
 def _aware(value: datetime) -> datetime:
