@@ -10,13 +10,13 @@ from app.core.config import get_settings
 @lru_cache
 def _firebase_app() -> firebase_admin.App:
     settings = get_settings()
-    options: dict[str, str] = {}
-    if settings.firebase_project_id:
-        options["projectId"] = settings.firebase_project_id
+    if not settings.firebase_project_id:
+        raise RuntimeError("FIREBASE_PROJECT_ID must be configured for identity verification")
+    options = {"projectId": settings.firebase_project_id}
     try:
         return firebase_admin.get_app()
     except ValueError:
-        return firebase_admin.initialize_app(options=options or None)
+        return firebase_admin.initialize_app(options=options)
 
 
 def verify_firebase_id_token(id_token: str) -> dict[str, Any]:
