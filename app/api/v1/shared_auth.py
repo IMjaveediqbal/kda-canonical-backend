@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import CurrentAccount, get_current_session
 from app.db import get_db
 from app.models import AccountRole, PasswordHashScheme, UserAccount, UserSession
-from app.rbac import Permission, ROLE_PERMISSIONS
+from app.rbac import ROLE_PERMISSIONS, Permission
 from app.schemas.shared_auth import (
     AccountProfile,
     CurrentAccountResponse,
