@@ -245,6 +245,7 @@ class UserAccount(Base):
     username: Mapped[str | None] = mapped_column(String(100))
     display_name: Mapped[str | None] = mapped_column(String(160))
     password_hash: Mapped[str | None] = mapped_column(String(255))
+    password_hash_scheme: Mapped[str | None] = mapped_column(String(24))
     role: Mapped[AccountRole] = mapped_column(
         Enum(AccountRole, name="account_role", native_enum=False, length=24),
         nullable=False,
