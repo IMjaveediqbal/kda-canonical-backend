@@ -44,9 +44,13 @@ The initial health endpoints are:
 
 Readiness checks the configured database connection. Liveness does not depend on PostgreSQL.
 
-## Admin authentication status
+## Shared identity and RBAC status
 
-The initial admin authentication API uses Argon2 password hashes and opaque random session tokens stored only as SHA-256 hashes. Sessions expire after eight hours and can be revoked. Admin accounts are not self-registered; provisioning must be performed through a controlled operator process. Production admin login is deliberately fail-closed until a real MFA challenge and shared identity/session exchange are implemented. The current login endpoint is an integration foundation, not production-ready authentication.
+The accepted target is one logical KDA account and one credential authority across Android, KD Website, and KDA Admin Panel. A contributor promoted to a privileged role must keep the same canonical account ID, username/email, password, contribution history, and consent history. Contributor progression level is separate from the security role and never grants permissions automatically.
+
+The current repository still contains transitional Contributor and AdminUser/AdminSession models. The separate AdminUser login endpoint is a foundation only; it is not the target identity architecture and must not become a second permanent staff account system. Production Admin Panel login remains fail-closed until shared identity/session exchange, account-link migration, MFA, and authorization tests are implemented.
+
+See docs/architecture/shared-identity-rbac.md for the accepted target and safe migration requirements.
 
 ## Security and deployment
 
