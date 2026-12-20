@@ -50,8 +50,12 @@ def _aware(value: datetime) -> datetime:
 
 
 def _ensure_not_locked(account: UserAccount, now: datetime) -> None:
-    if account.mfa_locked_until and _aware(account.mfa_locked_until) > now:
-        raise MFAError("MFA verification is temporarily locked. Try again later.")
+    if account.mfa_locked_until:
+        locked_until = _aware(account.mfa_locked_until)
+        if locked_until > now:
+            raise MFAError("MFA verification is temporarily locked. Try again later.")
+        account.mfa_locked_until = None
+        account.mfa_failed_attempts = 0
 
 
 def _record_failed_attempt(db: Session, account: UserAccount, now: datetime) -> None:
@@ -88,11 +92,24 @@ def begin_mfa_enrollment(
     return {"secret": secret, "otpauth_uri": uri, "expires_in_seconds": 600}
 
 
-def _valid_totp(secret: str, code: str, now: datetime) -> bool:
+def _valid_totp(
+    secret: str,
+    code: str,
+    now: datetime,
+    last_counter: int | None,
+) -> int | None:
     normalized = code.strip().replace(" ", "")
     if len(normalized) != 6 or not normalized.isdigit():
-        return False
-    return pyotp.TOTP(secret).verify(normalized, for_time=now, valid_window=1)
+        return None
+    totp = pyotp.TOTP(secret)
+    current_counter = int(now.timestamp()) // totp.interval
+    for counter in range(current_counter - 1, current_counter + 2):
+        if last_counter is not None and counter <= last_counter:
+            continue
+        expected = totp.at(counter * totp.interval)
+        if hmac.compare_digest(normalized, expected):
+            return counter
+    return None
 
 
 def verify_mfa_enrollment(
@@ -112,9 +129,11 @@ def verify_mfa_enrollment(
         db.commit()
         raise MFAError("MFA enrollment expired. Start again.")
     secret = _decrypt(account.mfa_pending_secret_encrypted)
-    if not _valid_totp(secret, code, now):
+    matched_counter = _valid_totp(secret, code, now, account.mfa_last_totp_counter)
+    if matched_counter is None:
         _record_failed_attempt(db, account, now)
         raise MFAError("Invalid verification code.")
+    account.mfa_last_totp_counter = matched_counter
 
     recovery_codes = [secrets.token_urlsafe(10) for _ in range(10)]
     account.mfa_secret_encrypted = account.mfa_pending_secret_encrypted
@@ -152,9 +171,9 @@ def step_up_session_with_mfa(
         raise MFAError("MFA is not enabled for this account.")
 
     secret = _decrypt(account.mfa_secret_encrypted)
-    valid = _valid_totp(secret, code, now)
+    matched_counter = _valid_totp(secret, code, now, account.mfa_last_totp_counter)
     auth_strength = "PASSWORD+TOTP"
-    if not valid:
+    if matched_counter is None:
         supplied_hash = hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
         matched_index = next(
             (
@@ -171,6 +190,8 @@ def step_up_session_with_mfa(
         remaining_codes.pop(matched_index)
         account.mfa_recovery_code_hashes = remaining_codes
         auth_strength = "PASSWORD+RECOVERY_CODE"
+    else:
+        account.mfa_last_totp_counter = matched_counter
 
     _reset_failed_attempts(account)
     session.mfa_authenticated_at = now
