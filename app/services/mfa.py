@@ -167,7 +167,9 @@ def step_up_session_with_mfa(
         if matched_index is None:
             _record_failed_attempt(db, account, now)
             raise MFAError("Invalid verification code or recovery code.")
-        account.mfa_recovery_code_hashes.pop(matched_index)
+        remaining_codes = list(account.mfa_recovery_code_hashes)
+        remaining_codes.pop(matched_index)
+        account.mfa_recovery_code_hashes = remaining_codes
         auth_strength = "PASSWORD+RECOVERY_CODE"
 
     _reset_failed_attempts(account)
