@@ -20,6 +20,8 @@ class ContributorSessionResponse(BaseModel):
     token_type: str = "Bearer"
     expires_at: datetime
     contributor: ContributorIdentity
+    email: str | None = None
+    email_verified: bool = False
 
 
 class ContributorMeResponse(BaseModel):
