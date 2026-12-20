@@ -5,7 +5,6 @@ Revises: 0002_admin_auth
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "0003_admin_login_rate_limits"
