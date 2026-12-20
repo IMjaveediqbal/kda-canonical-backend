@@ -1,0 +1,138 @@
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app.db import Base
+from app.models import (
+    AccountRole,
+    AccountStatus,
+    AuditEvent,
+    UserAccount,
+    UserSession,
+)
+from app.services.account_management import AccountManagementError, change_account_role
+
+
+@pytest.fixture()
+def db_session():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        yield session
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def add_account(db: Session, role: AccountRole, status: AccountStatus = AccountStatus.ACTIVE) -> UserAccount:
+    account = UserAccount(role=role, status=status, display_name=role.value)
+    db.add(account)
+    db.flush()
+    return account
+
+
+def test_admin_promotes_existing_contributor_and_revokes_sessions(db_session: Session) -> None:
+    actor = add_account(db_session, AccountRole.ADMIN)
+    target = add_account(db_session, AccountRole.CONTRIBUTOR)
+    session = UserSession(
+        user_account_id=target.id,
+        token_hash="a" * 64,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    db_session.add(session)
+    db_session.commit()
+
+    updated = change_account_role(
+        db_session,
+        actor_id=actor.id,
+        target_id=target.id,
+        requested_role=AccountRole.VALIDATOR,
+        reason="Promoted after quality review",
+        request_id="req-123",
+    )
+
+    assert updated.role == AccountRole.VALIDATOR
+    assert db_session.get(UserSession, session.id).revoked_at is not None
+    event = db_session.scalar(select(AuditEvent).where(AuditEvent.action == "USER_ROLE_CHANGED"))
+    assert event is not None
+    assert event.actor_id == str(actor.id)
+    assert event.resource_id == str(target.id)
+    assert event.event_metadata["previous_role"] == "CONTRIBUTOR"
+    assert event.event_metadata["new_role"] == "VALIDATOR"
+    assert event.event_metadata["reason"] == "Promoted after quality review"
+
+
+def test_only_super_admin_can_appoint_admin(db_session: Session) -> None:
+    admin = add_account(db_session, AccountRole.ADMIN)
+    super_admin = add_account(db_session, AccountRole.SUPER_ADMIN)
+    target = add_account(db_session, AccountRole.CONTRIBUTOR)
+    db_session.commit()
+
+    with pytest.raises(AccountManagementError):
+        change_account_role(
+            db_session,
+            actor_id=admin.id,
+            target_id=target.id,
+            requested_role=AccountRole.ADMIN,
+            reason="Approved administrator",
+        )
+
+    updated = change_account_role(
+        db_session,
+        actor_id=super_admin.id,
+        target_id=target.id,
+        requested_role=AccountRole.ADMIN,
+        reason="Approved administrator",
+    )
+    assert updated.role == AccountRole.ADMIN
+
+
+def test_self_promotion_and_super_admin_grant_are_denied(db_session: Session) -> None:
+    super_admin = add_account(db_session, AccountRole.SUPER_ADMIN)
+    contributor = add_account(db_session, AccountRole.CONTRIBUTOR)
+    db_session.commit()
+
+    with pytest.raises(AccountManagementError):
+        change_account_role(
+            db_session,
+            actor_id=contributor.id,
+            target_id=contributor.id,
+            requested_role=AccountRole.ADMIN,
+            reason="Self promotion attempt",
+        )
+
+    with pytest.raises(AccountManagementError):
+        change_account_role(
+            db_session,
+            actor_id=super_admin.id,
+            target_id=contributor.id,
+            requested_role=AccountRole.SUPER_ADMIN,
+            reason="Attempted root grant",
+        )
+
+
+def test_role_change_requires_reason_and_active_accounts(db_session: Session) -> None:
+    admin = add_account(db_session, AccountRole.ADMIN)
+    target = add_account(db_session, AccountRole.CONTRIBUTOR)
+    suspended = add_account(db_session, AccountRole.CONTRIBUTOR, AccountStatus.SUSPENDED)
+    db_session.commit()
+
+    with pytest.raises(AccountManagementError):
+        change_account_role(
+            db_session,
+            actor_id=admin.id,
+            target_id=target.id,
+            requested_role=AccountRole.EXPERT,
+            reason="no",
+        )
+
+    with pytest.raises(AccountManagementError):
+        change_account_role(
+            db_session,
+            actor_id=admin.id,
+            target_id=suspended.id,
+            requested_role=AccountRole.EXPERT,
+            reason="Promoted after quality review",
+        )
