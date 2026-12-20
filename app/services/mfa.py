@@ -80,6 +80,7 @@ def begin_mfa_enrollment(
     now = datetime.now(UTC)
     if _aware(session.created_at) < now - timedelta(minutes=5):
         raise MFAError("Sign in again before starting MFA enrollment.")
+    _ensure_not_locked(account, now)
     if account.mfa_enabled:
         raise MFAError("MFA is already enabled for this account.")
     secret = pyotp.random_base32()
