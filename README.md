@@ -134,3 +134,13 @@ TOTP secrets are encrypted at rest using Fernet. Configure a unique `MFA_ENCRYPT
 - A linked Firebase UID continues to resolve to the same canonical account. Email changes on an already linked provider identity are blocked for manual reconciliation rather than silently rewriting the canonical account.
 - The exchange creates a normal 12-hour opaque canonical session; only the SHA-256 token hash is persisted. The raw Firebase ID token is never stored or logged by this endpoint.
 - This endpoint does not migrate Firebase UIDs, Room rows, queued audio, or contribution ownership. Android must retain Firebase Auth and its existing offline data ownership until a separately tested migration plan is approved.
+
+
+### Verified Firebase identity linking
+
+- `POST /api/v1/auth/firebase/link` requires an existing canonical bearer session **and** a Firebase ID token verified by Firebase Admin. Possession of either credential alone is insufficient.
+- The Firebase token must belong to the configured project, be unrevoked, have a matching UID/subject and audience/issuer, and contain a verified email that matches the canonical account email.
+- A Firebase UID already linked to a different canonical account is rejected. Repeating the same link is idempotent.
+- Admin and Super Admin accounts must complete a recent MFA step-up before linking another identity.
+- Every new link is recorded in the append-only audit trail. Linking does not change role, contributor level, canonical email, or existing contribution ownership.
+- This endpoint provides a verified bridge for existing accounts; it does not perform bulk account merging or migrate Website/Android local records.
