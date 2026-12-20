@@ -149,13 +149,14 @@ The canonical backend currently implements the first shared-authentication slice
 - Opaque server-side sessions with hashed token storage, expiry, logout revocation, and account-status checks.
 - Bcrypt-to-Argon2id password hash upgrade after successful authentication.
 - Current-account and permission response.
+- Encrypted TOTP enrollment and session step-up with one-time recovery codes.
 - Permission dependency with recent-MFA enforcement for privileged Admin/Super Admin operations.
 - Audited role changes that revoke the target account's existing sessions.
 
 Still required before production rollout:
 
 - Email verification and password recovery.
-- MFA enrollment, challenge, recovery codes, and step-up endpoint.
+- MFA device management, secure MFA reset/recovery workflow, and backup/re-encryption procedure for key rotation.
 - Verified Firebase UID and KD Website identity linking/reconciliation.
 - Admin Panel server-side BFF session, one-time authorization code exchange, secure cookies, CSRF, and exact-origin validation.
 - Account migration reports, backup/restore rehearsal, production migration review, and rollback plan.
