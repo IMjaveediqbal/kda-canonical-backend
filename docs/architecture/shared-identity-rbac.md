@@ -149,7 +149,7 @@ The canonical backend currently implements the first shared-authentication slice
 - Opaque server-side sessions with hashed token storage, expiry, logout revocation, and account-status checks.
 - Bcrypt-to-Argon2id password hash upgrade after successful authentication.
 - Current-account and permission response.
-- Encrypted TOTP enrollment and session step-up with one-time recovery codes.
+- Encrypted TOTP enrollment and session step-up with one-time recovery codes, lockout after repeated failures, and replay prevention.
 - Permission dependency with recent-MFA enforcement for privileged Admin/Super Admin operations.
 - Audited role changes that revoke the target account's existing sessions.
 
