@@ -273,6 +273,7 @@ class UserAccount(Base):
     mfa_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
     mfa_pending_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
     mfa_pending_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mfa_last_totp_counter: Mapped[int | None] = mapped_column(BigInteger)
     mfa_recovery_code_hashes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     mfa_failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     mfa_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
