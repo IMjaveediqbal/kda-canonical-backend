@@ -1,16 +1,16 @@
 from collections.abc import Generator
 
-import pytest
-from fastapi.testclient import TestClient
-from cryptography.fernet import Fernet
 import pyotp
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.api.v1 import shared_auth
-from app.db import Base, get_db
 from app.core.config import Settings
+from app.db import Base, get_db
 from app.main import app
 from app.models import AccountRole, PasswordHashScheme, UserAccount, UserSession
 from app.security import hash_password, hash_session_token
