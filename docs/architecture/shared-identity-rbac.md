@@ -138,3 +138,26 @@ Publish these operations in OpenAPI only when implemented and tested. Do not inv
 ## 9. Rollout gates
 
 Do not enable production shared Admin Panel login until identity linking, credential authority, MFA, session security, CSRF, role boundaries, audit, reconciliation, backup/restore, and rollback have been reviewed and tested.
+
+
+## 10. Implementation status
+
+The canonical backend currently implements the first shared-authentication slice:
+
+- Contributor-only public registration at role `CONTRIBUTOR`, level `0`.
+- Common email-or-username/password login.
+- Opaque server-side sessions with hashed token storage, expiry, logout revocation, and account-status checks.
+- Bcrypt-to-Argon2id password hash upgrade after successful authentication.
+- Current-account and permission response.
+- Permission dependency with recent-MFA enforcement for privileged Admin/Super Admin operations.
+- Audited role changes that revoke the target account's existing sessions.
+
+Still required before production rollout:
+
+- Email verification and password recovery.
+- MFA enrollment, challenge, recovery codes, and step-up endpoint.
+- Verified Firebase UID and KD Website identity linking/reconciliation.
+- Admin Panel server-side BFF session, one-time authorization code exchange, secure cookies, CSRF, and exact-origin validation.
+- Account migration reports, backup/restore rehearsal, production migration review, and rollback plan.
+
+The current bearer-session API is an initial integration contract for trusted clients. A browser Admin Panel must not store its bearer token in browser JavaScript or local storage; it must use a server-side BFF session. This implementation status does not authorize production cutover.
