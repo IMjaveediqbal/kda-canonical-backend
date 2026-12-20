@@ -144,3 +144,13 @@ TOTP secrets are encrypted at rest using Fernet. Configure a unique `MFA_ENCRYPT
 - Admin and Super Admin accounts must complete a recent MFA step-up before linking another identity.
 - Every new link is recorded in the append-only audit trail. Linking does not change role, contributor level, canonical email, or existing contribution ownership.
 - This endpoint provides a verified bridge for existing accounts; it does not perform bulk account merging or migrate Website/Android local records.
+
+
+### Admin account directory and role promotion
+
+- `GET /api/v1/admin/accounts` provides a bounded, searchable account directory with optional role/status filters and pagination.
+- `PATCH /api/v1/admin/accounts/{account_id}/role` changes an existing account's security role; it never creates a new account or credential.
+- Both endpoints require the backend `MANAGE_USERS` permission and a recent MFA step-up. The role-change service independently rechecks actor status, MFA enrollment/recency, target status, assignment boundaries, and self-change denial.
+- Role changes require a meaningful audit reason, append an audit event, and revoke all target sessions so the new role is re-evaluated at the next sign-in.
+- ADMIN cannot appoint ADMIN or SUPER_ADMIN. SUPER_ADMIN may appoint ADMIN but cannot create or replace a SUPER_ADMIN through routine promotion.
+- The Admin Panel must call these APIs through its server-side BFF; browser-side role checks are never authoritative.
