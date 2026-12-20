@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="postgresql+psycopg://kda:kda_local_dev_only@localhost:5432/kda"
     )
+    firebase_project_id: str | None = None
     log_level: str = "INFO"
 
 
