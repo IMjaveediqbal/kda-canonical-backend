@@ -76,12 +76,18 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE OR REPLACE FUNCTION prevent_audit_event_mutation()
-        RETURNS trigger AS $
+        RETURNS trigger AS $$
         BEGIN
             RAISE EXCEPTION 'audit_events are append-only';
         END;
-        $ LANGUAGE plpgsql
-        
+        $$ LANGUAGE plpgsql
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_audit_events_append_only
+        BEFORE UPDATE OR DELETE ON audit_events
+        FOR EACH ROW EXECUTE FUNCTION prevent_audit_event_mutation()
         """
     )
 
