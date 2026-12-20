@@ -165,6 +165,8 @@ def exchange_firebase_token(
         access_token=raw_token,
         expires_at=expires_at,
         contributor=_identity(contributor, account),
+        email=claims.get("email") if isinstance(claims.get("email"), str) else None,
+        email_verified=claims.get("email_verified") is True,
     )
 
 
