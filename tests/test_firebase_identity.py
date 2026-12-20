@@ -1,0 +1,181 @@
+from collections.abc import Generator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.api.v1 import shared_auth
+from app.core.config import Settings
+from app.db import Base, get_db
+from app.main import app
+from app.models import AuditEvent, IdentityProviderLink, UserAccount, UserSession
+from app.security import hash_session_token
+
+
+PROJECT_ID = "kda-test-project"
+ISSUER = f"https://securetoken.google.com/{PROJECT_ID}"
+
+
+@pytest.fixture()
+def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        with Session(engine, expire_on_commit=False) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setattr(
+        shared_auth,
+        "get_settings",
+        lambda: Settings(firebase_project_id=PROJECT_ID),
+    )
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def claims(**overrides: Any) -> dict[str, Any]:
+    value: dict[str, Any] = {
+        "uid": "firebase-uid-123",
+        "sub": "firebase-uid-123",
+        "aud": PROJECT_ID,
+        "iss": ISSUER,
+        "email": "firebase.user@example.com",
+        "email_verified": True,
+        "name": "Firebase User",
+    }
+    value.update(overrides)
+    return value
+
+
+def test_verified_firebase_identity_creates_level_zero_contributor_and_session(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
+    response = client.post(
+        "/api/v1/auth/firebase/exchange",
+        json={"id_token": "x" * 120},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["account"]["email"] == "firebase.user@example.com"
+    assert body["account"]["role"] == "CONTRIBUTOR"
+    assert body["account"]["contributor_level"] == 0
+    assert "CONTRIBUTE" in body["permissions"]
+
+    with Session(bind=client.app.state._test_engine) as db:
+        account = db.scalar(select(UserAccount).where(UserAccount.email == "firebase.user@example.com"))
+        link = db.scalar(select(IdentityProviderLink).where(IdentityProviderLink.provider_subject == "firebase-uid-123"))
+        session = db.scalar(
+            select(UserSession).where(
+                UserSession.token_hash == hash_session_token(body["access_token"])
+            )
+        )
+        assert account is not None and link is not None and session is not None
+        assert link.user_account_id == account.id
+        assert account.email_verified_at is not None
+        assert session.auth_strength == "FIREBASE_ID_TOKEN"
+        assert db.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.action == "IDENTITY_PROVIDER_LINKED"
+            )
+        ) == 1
+
+
+def test_linked_firebase_identity_reuses_same_canonical_account(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
+    first = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
+    assert first.status_code == 200
+    first_id = first.json()["account"]["id"]
+
+    second = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "y" * 120})
+    assert second.status_code == 200
+    assert second.json()["account"]["id"] == first_id
+
+    with Session(bind=client.app.state._test_engine) as db:
+        assert db.scalar(select(func.count(UserAccount.id))) == 1
+        assert db.scalar(select(func.count(IdentityProviderLink.id))) == 1
+        assert db.scalar(select(func.count(UserSession.id))) == 2
+
+
+def test_matching_email_does_not_auto_link_existing_password_account(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.models import AccountRole
+
+    with Session(bind=client.app.state._test_engine) as db:
+        existing = UserAccount(
+            email="firebase.user@example.com",
+            username="existing-user",
+            display_name="Existing Account",
+            role=AccountRole.CONTRIBUTOR,
+        )
+        db.add(existing)
+        db.commit()
+        existing_id = existing.id
+
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
+    response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "identity_link_required"
+
+    with Session(bind=client.app.state._test_engine) as db:
+        assert db.get(UserAccount, existing_id) is not None
+        assert db.scalar(select(func.count(IdentityProviderLink.id))) == 0
+        assert db.scalar(select(func.count(UserSession.id))) == 0
+
+
+@pytest.mark.parametrize(
+    "invalid_claims",
+    [
+        {"email_verified": False},
+        {"email": None},
+        {"aud": "another-project"},
+        {"iss": "https://securetoken.google.com/another-project"},
+        {"sub": "different-uid"},
+    ],
+)
+def test_invalid_firebase_claims_are_rejected_without_account_creation(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_claims: dict[str, Any],
+) -> None:
+    monkeypatch.setattr(
+        shared_auth,
+        "verify_firebase_id_token",
+        lambda token: claims(**invalid_claims),
+    )
+    response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
+    assert response.status_code == 401
+    with Session(bind=client.app.state._test_engine) as db:
+        assert db.scalar(select(func.count(UserAccount.id))) == 0
+        assert db.scalar(select(func.count(IdentityProviderLink.id))) == 0
+
+
+def test_firebase_verification_failure_fails_closed(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reject(token: str) -> dict[str, Any]:
+        raise ValueError("invalid signature")
+
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", reject)
+    response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
+    assert response.status_code == 401
