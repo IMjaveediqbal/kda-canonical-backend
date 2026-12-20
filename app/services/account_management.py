@@ -58,10 +58,16 @@ def change_account_role(
                 )
                 .with_for_update()
             )
+            mfa_authenticated_at = (
+                actor_session.mfa_authenticated_at if actor_session is not None else None
+            )
+            if mfa_authenticated_at is not None and mfa_authenticated_at.tzinfo is None:
+                # SQLite test databases drop timezone metadata; production PostgreSQL
+                # timestamptz values are timezone-aware.
+                mfa_authenticated_at = mfa_authenticated_at.replace(tzinfo=UTC)
             if (
-                actor_session is None
-                or actor_session.mfa_authenticated_at is None
-                or actor_session.mfa_authenticated_at < now - timedelta(minutes=10)
+                mfa_authenticated_at is None
+                or mfa_authenticated_at < now - timedelta(minutes=10)
             ):
                 raise AccountManagementError("Recent MFA step-up is required.")
 
