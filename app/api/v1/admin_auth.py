@@ -12,6 +12,9 @@ from app.security_rate_limit import clear_login_failures, login_is_locked, recor
 from app.schemas.admin_auth import AdminIdentity, AdminLoginRequest, AdminSessionResponse
 from app.security import create_session_token, hash_session_token, verify_login_password
 
+# Transitional legacy endpoint. The target Admin Panel must authenticate the
+# same UserAccount used by contributors through the shared identity service.
+# Keep production fail-closed until that service and MFA are implemented.
 router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
 SESSION_HOURS = 8
 
