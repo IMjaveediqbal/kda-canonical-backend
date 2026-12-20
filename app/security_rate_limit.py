@@ -17,7 +17,7 @@ def login_is_locked(db: Session, email: str) -> bool:
 
 
 def record_failed_login(db: Session, email: str) -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cutoff = now - timedelta(minutes=WINDOW_MINUTES)
     table = AdminLoginRateLimit.__table__
     statement = insert(table).values(
