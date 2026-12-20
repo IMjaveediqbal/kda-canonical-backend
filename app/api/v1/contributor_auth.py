@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy import select
@@ -86,7 +85,6 @@ def exchange_firebase_token(
     subject = claims.get("uid")
     if not isinstance(subject, str) or not subject or len(subject) > 255:
         raise _unauthorized()
-    email = claims.get("email")
     display_name = claims.get("name")
     if not isinstance(display_name, str):
         display_name = None
