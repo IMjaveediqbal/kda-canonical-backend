@@ -110,6 +110,6 @@ def change_account_role(
         )
         db.commit()
         return target
-    except Exception:
+    except Exception:  # noqa: BLE001 - roll back every failed transaction before propagating.
         db.rollback()
         raise
