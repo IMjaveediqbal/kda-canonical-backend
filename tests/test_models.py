@@ -1,12 +1,12 @@
 from app.models import (
     AccountRole,
     AccountStatus,
-    PasswordHashScheme,
     AdminSession,
     AudioAsset,
     ContributionStatus,
     Contributor,
     IdentityProviderLink,
+    PasswordHashScheme,
     SyncReceipt,
     UserAccount,
     UserSession,
