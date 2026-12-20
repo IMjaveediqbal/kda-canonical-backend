@@ -85,7 +85,7 @@ def begin_mfa_enrollment(
     db.commit()
     label = account.email or account.username or str(account.id)
     uri = pyotp.TOTP(secret).provisioning_uri(name=label, issuer_name=issuer)
-    return {"secret": secret, "otpauth_uri": uri, "expires_in_seconds": "600"}
+    return {"secret": secret, "otpauth_uri": uri, "expires_in_seconds": 600}
 
 
 def _valid_totp(secret: str, code: str, now: datetime) -> bool:
