@@ -1,5 +1,5 @@
 from app.models import AccountRole
-from app.rbac import Permission, can_assign_role, has_permission, parse_role
+from app.rbac import Permission, can_assign_role, can_change_user_role, has_permission, parse_role, valid_role_change_reason
 
 
 def test_public_contributor_permissions_are_minimal() -> None:
@@ -69,3 +69,28 @@ def test_super_admin_can_appoint_admin_but_never_grant_super_admin() -> None:
     assert not can_assign_role(AccountRole.SUPER_ADMIN, AccountRole.CONTRIBUTOR, AccountRole.SUPER_ADMIN)
     assert not can_assign_role(AccountRole.SUPER_ADMIN, AccountRole.SUPER_ADMIN, AccountRole.ADMIN)
     assert not can_assign_role(AccountRole.CONTRIBUTOR, AccountRole.CONTRIBUTOR, AccountRole.EXPERT)
+
+
+def test_self_role_change_is_always_denied() -> None:
+    assert not can_change_user_role(
+        "same-user",
+        AccountRole.SUPER_ADMIN,
+        "same-user",
+        AccountRole.CONTRIBUTOR,
+        AccountRole.ADMIN,
+    )
+    assert can_change_user_role(
+        "admin-user",
+        AccountRole.ADMIN,
+        "contributor-user",
+        AccountRole.CONTRIBUTOR,
+        AccountRole.EXPERT,
+    )
+
+
+def test_role_change_requires_a_meaningful_audit_reason() -> None:
+    assert not valid_role_change_reason(None)
+    assert not valid_role_change_reason("  ")
+    assert not valid_role_change_reason("ok")
+    assert valid_role_change_reason("Promoted after review")
+    assert not valid_role_change_reason("x" * 1001)
