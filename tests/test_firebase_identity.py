@@ -145,7 +145,7 @@ def test_matching_email_does_not_auto_link_existing_password_account(
     monkeypatch.setattr(shared_auth, "verify_firebase_id_token", lambda token: claims())
     response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "identity_link_required"
+    assert response.json()["error"]["code"] == "identity_link_required"
 
     with Session(bind=client.app.state._test_engine) as db:
         assert db.get(UserAccount, existing_id) is not None
@@ -189,7 +189,7 @@ def test_unverified_email_is_told_to_verify_rather_than_signed_out(
     )
     response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
     assert response.status_code == 403
-    assert response.json()["detail"]["code"] == "email_verification_required"
+    assert response.json()["error"]["code"] == "email_verification_required"
     with Session(bind=client.app.state._test_engine) as db:
         assert db.scalar(select(func.count(UserAccount.id))) == 0
         assert db.scalar(select(func.count(UserSession.id))) == 0
@@ -216,7 +216,7 @@ def test_exchange_status_tells_the_client_what_to_do(
     monkeypatch.setattr(shared_auth, "verify_firebase_id_token", fail)
     response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
     assert response.status_code == status_code
-    assert response.json()["detail"]["code"] == code
+    assert response.json()["error"]["code"] == code
     with Session(bind=client.app.state._test_engine) as db:
         assert db.scalar(select(func.count(UserSession.id))) == 0
 
@@ -362,7 +362,7 @@ def test_firebase_link_rejects_email_mismatch_and_anonymous_link_attempt(
         json={"id_token": "x" * 120},
     )
     assert mismatch.status_code == 409
-    assert mismatch.json()["detail"]["code"] == "identity_email_mismatch"
+    assert mismatch.json()["error"]["code"] == "identity_email_mismatch"
 
     unauthenticated = client.post(
         "/api/v1/auth/firebase/link",
@@ -402,7 +402,7 @@ def test_firebase_link_rejects_uid_already_owned_by_another_account(
         json={"id_token": "x" * 120},
     )
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "identity_already_linked"
+    assert response.json()["error"]["code"] == "identity_already_linked"
 
 
 def test_admin_firebase_link_requires_recent_mfa(
@@ -420,4 +420,4 @@ def test_admin_firebase_link_requires_recent_mfa(
         json={"id_token": "x" * 120},
     )
     assert response.status_code == 403
-    assert response.json()["detail"]["code"] == "mfa_step_up_required"
+    assert response.json()["error"]["code"] == "mfa_step_up_required"
