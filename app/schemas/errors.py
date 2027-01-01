@@ -17,7 +17,14 @@ class ErrorResponse(BaseModel):
     error: ErrorBody
 
 
-ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
-    422: {"model": ErrorResponse, "description": "The request failed validation."},
-    500: {"model": ErrorResponse, "description": "Unexpected server error."},
-}
+def error_responses(descriptions: dict[int, str]) -> dict[int | str, dict[str, object]]:
+    """OpenAPI `responses` entries for errors a route can return, all using ErrorResponse."""
+    return {
+        status_code: {"model": ErrorResponse, "description": description}
+        for status_code, description in descriptions.items()
+    }
+
+
+# Every /api/v1 route can fail unexpectedly. Validation errors (422) are documented by
+# app.api.openapi only on routes that take input.
+ERROR_RESPONSES = error_responses({500: "Unexpected server error."})
