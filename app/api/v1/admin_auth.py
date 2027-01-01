@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.db import get_db
 from app.models import AdminSession, AdminUser
 from app.schemas.admin_auth import AdminIdentity, AdminLoginRequest, AdminSessionResponse
+from app.schemas.errors import error_responses
 from app.security import create_session_token, hash_session_token, verify_login_password
 from app.security_rate_limit import clear_login_failures, login_is_locked, record_failed_login
 
@@ -57,7 +58,19 @@ def _current_session(
     return admin, session
 
 
-@router.post("/login", response_model=AdminSessionResponse)
+_INVALID_SESSION = "Missing, expired or revoked admin session (invalid_credentials)."
+
+
+@router.post(
+    "/login",
+    response_model=AdminSessionResponse,
+    responses=error_responses({
+        401: "Wrong email or password, or an inactive account (invalid_credentials).",
+        429: "Too many failed attempts; see Retry-After (login_temporarily_limited).",
+        503: "Admin login is disabled in production until MFA exists "
+        "(production_auth_not_enabled).",
+    }),
+)
 def login(
     payload: AdminLoginRequest,
     response: Response,
@@ -100,7 +113,9 @@ def login(
     )
 
 
-@router.get("/me", response_model=AdminIdentity)
+@router.get(
+    "/me", response_model=AdminIdentity, responses=error_responses({401: _INVALID_SESSION})
+)
 def me(
     response: Response,
     identity: Annotated[tuple[AdminUser, AdminSession], Depends(_current_session)],
@@ -110,13 +125,19 @@ def me(
     return AdminIdentity.model_validate(identity[0])
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=error_responses({401: _INVALID_SESSION}),
+)
 def logout(
-    response: Response,
     identity: Annotated[tuple[AdminUser, AdminSession], Depends(_current_session)],
     db: Annotated[Session, Depends(get_db)],
 ) -> Response:
     identity[1].revoked_at = datetime.now(UTC)
     db.commit()
-    response.headers["Cache-Control"] = "no-store, private"
-    return response
+    # Return a fresh response: FastAPI's injected Response has no status code, and returning it
+    # made servers fail to send any reply at all.
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "no-store, private"}
+    )
