@@ -7,7 +7,11 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from firebase_admin import auth, exceptions
+from google.auth.exceptions import DefaultCredentialsError
+
 from app.api.v1 import shared_auth
+from app.services import firebase_identity
 from app.core.config import Settings
 from app.db import Base, get_db
 from app.main import app
@@ -152,8 +156,6 @@ def test_matching_email_does_not_auto_link_existing_password_account(
 @pytest.mark.parametrize(
     "invalid_claims",
     [
-        {"email_verified": False},
-        {"email": None},
         {"aud": "another-project"},
         {"iss": "https://securetoken.google.com/another-project"},
         {"sub": "different-uid"},
@@ -174,6 +176,103 @@ def test_invalid_firebase_claims_are_rejected_without_account_creation(
     with Session(bind=client.app.state._test_engine) as db:
         assert db.scalar(select(func.count(UserAccount.id))) == 0
         assert db.scalar(select(func.count(IdentityProviderLink.id))) == 0
+
+
+@pytest.mark.parametrize("unverified_claims", [{"email_verified": False}, {"email": None}])
+def test_unverified_email_is_told_to_verify_rather_than_signed_out(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    unverified_claims: dict[str, Any],
+) -> None:
+    monkeypatch.setattr(
+        shared_auth, "verify_firebase_id_token", lambda token: claims(**unverified_claims)
+    )
+    response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "email_verification_required"
+    with Session(bind=client.app.state._test_engine) as db:
+        assert db.scalar(select(func.count(UserAccount.id))) == 0
+        assert db.scalar(select(func.count(UserSession.id))) == 0
+
+
+@pytest.mark.parametrize(
+    ("failure", "status_code", "code"),
+    [
+        (firebase_identity.FirebaseEmailNotVerified("unverified"), 403, "email_verification_required"),
+        (firebase_identity.FirebaseIdentityUnavailable("outage"), 503, "firebase_identity_unavailable"),
+        (auth.RevokedIdTokenError("revoked"), 401, "invalid_firebase_identity"),
+    ],
+)
+def test_exchange_status_tells_the_client_what_to_do(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    status_code: int,
+    code: str,
+) -> None:
+    def fail(token: str) -> dict[str, Any]:
+        raise failure
+
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", fail)
+    response = client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
+    assert response.status_code == status_code
+    assert response.json()["detail"]["code"] == code
+    with Session(bind=client.app.state._test_engine) as db:
+        assert db.scalar(select(func.count(UserSession.id))) == 0
+
+
+def test_unexpected_errors_are_not_reported_as_an_invalid_token(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(token: str) -> dict[str, Any]:
+        raise TypeError("bug in verification code")
+
+    monkeypatch.setattr(shared_auth, "verify_firebase_id_token", broken)
+    with pytest.raises(TypeError):
+        client.post("/api/v1/auth/firebase/exchange", json={"id_token": "x" * 120})
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        (auth.InvalidIdTokenError("bad signature"), auth.InvalidIdTokenError),
+        (auth.ExpiredIdTokenError("expired", None), auth.InvalidIdTokenError),
+        (auth.RevokedIdTokenError("revoked"), auth.InvalidIdTokenError),
+        (auth.UserDisabledError("disabled"), auth.UserDisabledError),
+        (auth.UserNotFoundError("deleted"), auth.UserNotFoundError),
+        (ValueError("not a string"), ValueError),
+        (auth.CertificateFetchError("no network", None), firebase_identity.FirebaseIdentityUnavailable),
+        (exceptions.UnavailableError("auth backend down"), firebase_identity.FirebaseIdentityUnavailable),
+        (exceptions.PermissionDeniedError("service account lacks access"), firebase_identity.FirebaseIdentityUnavailable),
+        (DefaultCredentialsError("no credentials"), firebase_identity.FirebaseIdentityUnavailable),
+    ],
+)
+def test_verification_separates_rejected_tokens_from_unavailable_checks(
+    monkeypatch: pytest.MonkeyPatch,
+    raised: Exception,
+    expected: type[Exception],
+) -> None:
+    def verify(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise raised
+
+    monkeypatch.setattr(firebase_identity, "get_settings", lambda: Settings(firebase_project_id=PROJECT_ID))
+    monkeypatch.setattr(firebase_identity, "_firebase_app", lambda: object())
+    monkeypatch.setattr(firebase_identity.auth, "verify_id_token", verify)
+    with pytest.raises(expected):
+        firebase_identity.verify_firebase_id_token("x" * 120)
+
+
+def test_verification_reports_a_genuine_token_without_verified_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(firebase_identity, "get_settings", lambda: Settings(firebase_project_id=PROJECT_ID))
+    monkeypatch.setattr(firebase_identity, "_firebase_app", lambda: object())
+    monkeypatch.setattr(
+        firebase_identity.auth, "verify_id_token", lambda *a, **k: claims(email_verified=False)
+    )
+    with pytest.raises(firebase_identity.FirebaseEmailNotVerified):
+        firebase_identity.verify_firebase_id_token("x" * 120)
 
 
 def test_firebase_verification_failure_fails_closed(

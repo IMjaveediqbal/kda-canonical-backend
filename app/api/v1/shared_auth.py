@@ -3,6 +3,7 @@ from typing import Annotated
 
 import bcrypt
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from firebase_admin.exceptions import FirebaseError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -36,7 +37,7 @@ from app.security import (
 )
 from app.security_rate_limit import clear_login_failures, login_is_locked, record_failed_login
 from app.services.account_management import AccountManagementError, register_contributor_account
-from app.services.firebase_identity import verify_firebase_id_token
+from app.services.firebase_identity import FirebaseEmailNotVerified, verify_firebase_id_token
 
 router = APIRouter(prefix="/auth", tags=["shared-auth"])
 SESSION_HOURS = 12
@@ -61,6 +62,49 @@ def _verify_account_password(password: str, account: UserAccount | None) -> bool
         return verify_login_password(password, account.password_hash)
     verify_login_password(password, None)
     return False
+
+
+def _verified_firebase_identity(id_token: str) -> tuple[dict, str, str, str]:
+    """Return (claims, uid, email, issuer) for a verified Firebase ID token.
+
+    Each failure gets its own status so clients can react correctly: 401 means the token must not
+    be used again, 403 email_verification_required means the user should verify their address,
+    and 503 means the backend could not check the token and the client should retry later.
+    """
+    project_id = get_settings().firebase_project_id
+    if not project_id:
+        raise _firebase_unavailable()
+    try:
+        claims = verify_firebase_id_token(id_token)
+    except RuntimeError as exc:
+        raise _firebase_unavailable() from exc
+    except FirebaseEmailNotVerified as exc:
+        raise _email_verification_required() from exc
+    except (ValueError, FirebaseError) as exc:
+        raise _invalid_firebase_identity() from exc
+
+    uid = claims.get("uid")
+    email = str(claims.get("email") or "").strip().lower()
+    issuer = f"https://securetoken.google.com/{project_id}"
+    if not uid or claims.get("sub") != uid or claims.get("aud") != project_id or claims.get("iss") != issuer:
+        raise _invalid_firebase_identity()
+    if claims.get("email_verified") is not True or not email:
+        raise _email_verification_required()
+    if len(email) > 320:
+        raise _invalid_firebase_identity()
+    return claims, uid, email, issuer
+
+
+def _invalid_firebase_identity() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"code": "invalid_firebase_identity"}, headers={"WWW-Authenticate": "Bearer"})
+
+
+def _email_verification_required() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "email_verification_required", "message": "Verify your email address, then sign in again."})
+
+
+def _firebase_unavailable() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail={"code": "firebase_identity_unavailable"}, headers={"Retry-After": "30"})
 
 
 def _session_response(raw_token: str, expires_at: datetime, account: UserAccount) -> SharedSessionResponse:
@@ -107,21 +151,8 @@ def login(payload: SharedLoginRequest, response: Response, db: Annotated[Session
 @router.post("/firebase/exchange", response_model=SharedSessionResponse)
 def firebase_exchange(payload: FirebaseExchangeRequest, response: Response, db: Annotated[Session, Depends(get_db)]) -> SharedSessionResponse:
     """Exchange a verified Firebase ID token for a canonical KDA session."""
+    claims, uid, email, issuer = _verified_firebase_identity(payload.id_token.get_secret_value())
     project_id = get_settings().firebase_project_id
-    if not project_id:
-        raise HTTPException(status_code=503, detail={"code": "firebase_identity_unavailable"})
-    try:
-        claims = verify_firebase_id_token(payload.id_token.get_secret_value())
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail={"code": "firebase_identity_unavailable"}) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail={"code": "invalid_firebase_identity"}) from exc
-
-    uid = claims.get("uid")
-    email = str(claims.get("email") or "").strip().lower()
-    issuer = f"https://securetoken.google.com/{project_id}"
-    if not uid or claims.get("sub") != uid or claims.get("aud") != project_id or claims.get("iss") != issuer or claims.get("email_verified") is not True or not email or len(email) > 320:
-        raise HTTPException(status_code=401, detail={"code": "invalid_firebase_identity"})
 
     link = db.scalar(select(IdentityProviderLink).where(IdentityProviderLink.provider == "firebase", IdentityProviderLink.issuer == issuer, IdentityProviderLink.provider_subject == uid))
     now = datetime.now(UTC)
@@ -181,41 +212,8 @@ def link_firebase_identity(
                 detail={"code": "mfa_step_up_required"},
             )
 
+    _, uid, email, issuer = _verified_firebase_identity(payload.id_token.get_secret_value())
     project_id = get_settings().firebase_project_id
-    if not project_id:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "firebase_identity_unavailable"},
-        )
-    try:
-        claims = verify_firebase_id_token(payload.id_token.get_secret_value())
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "firebase_identity_unavailable"},
-        ) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "invalid_firebase_identity"},
-        ) from exc
-
-    uid = claims.get("uid")
-    email = str(claims.get("email") or "").strip().lower()
-    issuer = f"https://securetoken.google.com/{project_id}"
-    if (
-        not uid
-        or claims.get("sub") != uid
-        or claims.get("aud") != project_id
-        or claims.get("iss") != issuer
-        or claims.get("email_verified") is not True
-        or not email
-        or len(email) > 320
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "invalid_firebase_identity"},
-        )
     if not account.email or account.email.lower() != email:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
