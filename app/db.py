@@ -27,4 +27,4 @@ def get_db() -> Generator[Session, None, None]:
 
 
 # Register model metadata for Alembic after Base has been declared.
-import app.models  # noqa: E402, F401
+import app.models  # noqa: F401
