@@ -24,7 +24,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0,<9.0", "httpx>=0.27,<1.0", "ruff>=0.6,<1.0"]
+# Ruff is pinned to a minor version: its default rule set grows between releases, which
+# otherwise turns CI red without any code change.
+dev = ["pytest>=8.0,<9.0", "httpx>=0.27,<1.0", "ruff>=0.17.8,<0.18"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
@@ -36,3 +38,7 @@ addopts = "-ra"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency markers are meant to be parameter defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header", "fastapi.Path", "fastapi.Body", "fastapi.Security"]

@@ -82,7 +82,7 @@ def test_admin_lists_accounts_only_after_recent_mfa(client: TestClient) -> None:
 
     denied = client.get("/api/v1/admin/accounts", headers=headers)
     assert denied.status_code == 403
-    assert denied.json()["detail"]["code"] == "mfa_step_up_required"
+    assert denied.json()["error"]["code"] == "mfa_step_up_required"
 
     with Session(bind=client.app.state._test_engine) as db:
         session = db.scalar(

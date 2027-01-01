@@ -9,9 +9,37 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        # Same major version as compose.yaml.
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: kda_test
+          POSTGRES_USER: kda
+          POSTGRES_PASSWORD: kda_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kda -d kda_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://kda:kda_ci_only@localhost:5432/kda_test
+      KDA_TEST_DATABASE_URL: postgresql+psycopg://kda:kda_ci_only@localhost:5432/kda_test
+      # Fail, rather than skip, if the PostgreSQL tests cannot run.
+      KDA_REQUIRE_DATABASE_TESTS: "1"
+
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -26,10 +54,19 @@ jobs:
         run: python -m pip install -e ".[dev]"
 
       - name: Compile Python sources
-        run: python -m compileall -q app migrations tests
+        run: python -m compileall -q app migrations tests scripts
 
       - name: Validate Alembic migration chain
         run: alembic upgrade head --sql > /tmp/kda-migrations.sql
+
+      - name: Apply migrations to PostgreSQL
+        run: alembic upgrade head
+
+      - name: Check models and migrations agree
+        run: alembic check
+
+      - name: Roll back and re-apply every migration
+        run: alembic downgrade base && alembic upgrade head
 
       - name: Run tests
         run: pytest

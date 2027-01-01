@@ -44,6 +44,26 @@ The initial health endpoints are:
 
 Readiness checks the configured database connection. Liveness does not depend on PostgreSQL.
 
+### Tests
+
+`pytest` runs the unit tests anywhere. The PostgreSQL tests (sign-in, sessions, the login rate limit) need a disposable database whose name contains `test`. Otherwise they are skipped locally; CI always runs them.
+
+```bash
+docker compose up -d db
+docker compose exec db createdb -U kda kda_test
+KDA_TEST_DATABASE_URL=postgresql+psycopg://kda:kda_local_dev_only@localhost:5432/kda_test pytest
+```
+
+The tests build the schema with the real Alembic migrations, and each test runs in a transaction that is rolled back. CI also applies every migration to PostgreSQL, runs `alembic check` (the models and migrations must agree), and rolls everything back and re-applies it.
+
+## API contract
+
+[`docs/api/openapi.json`](docs/api/openapi.json) is the OpenAPI 3.1 contract for KDA Android, KD Website and the Admin Panel. It is generated from the code, so it always describes what the backend really does:
+
+- After changing a route or schema, run `python scripts/export_openapi.py` and commit the updated file. CI fails if you forget.
+- Operation IDs are the router tag plus the function name in camelCase (`adminAuthLogin`), so generated clients keep stable method names.
+- Every response carries an `X-Request-ID` header. Every error body is `{"error": {"code", "message", "requestId"}}`, with a stable machine-readable `code`.
+
 ## Shared identity and RBAC status
 
 The accepted target is one logical KDA account and one credential authority across Android, KD Website, and KDA Admin Panel. A contributor promoted to a privileged role must keep the same canonical account ID, username/email, password, contribution history, and consent history. Contributor progression level is separate from the security role and never grants permissions automatically.

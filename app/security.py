@@ -2,6 +2,7 @@ import hashlib
 import secrets
 
 from pwdlib import PasswordHash
+from pwdlib.exceptions import PwdlibError
 
 _password_hash = PasswordHash.recommended()
 # A random process-local hash makes unknown-account login attempts perform
@@ -18,7 +19,9 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, encoded_hash: str) -> bool:
     try:
         return _password_hash.verify(password, encoded_hash)
-    except Exception:  # noqa: BLE001 - malformed/unknown stored hash must fail as an auth miss.
+    except PwdlibError:
+        # An unrecognised or malformed stored hash can never match; any other error is a bug
+        # and must surface rather than read as a wrong password.
         return False
 
 
