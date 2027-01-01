@@ -2,8 +2,11 @@ from fastapi import APIRouter, FastAPI
 
 from app.api.errors import install_error_handling
 from app.api.openapi import install_openapi, operation_id
+from app.api.v1.admin_accounts import router as admin_accounts_router
 from app.api.v1.admin_auth import router as admin_auth_router
 from app.api.v1.health import router as health_router
+from app.api.v1.mfa import router as mfa_router
+from app.api.v1.shared_auth import router as shared_auth_router
 from app.core.config import get_settings
 from app.schemas.errors import ERROR_RESPONSES
 
@@ -24,6 +27,9 @@ install_openapi(app)
 v1_router = APIRouter(prefix=settings.api_v1_prefix, responses=ERROR_RESPONSES)
 v1_router.include_router(health_router)
 v1_router.include_router(admin_auth_router)
+v1_router.include_router(admin_accounts_router)
+v1_router.include_router(shared_auth_router)
+v1_router.include_router(mfa_router)
 app.include_router(v1_router)
 
 

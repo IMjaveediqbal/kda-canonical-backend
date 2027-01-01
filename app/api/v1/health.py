@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -19,7 +21,7 @@ def live() -> LivenessResponse:
     summary="Service and database readiness",
     responses=error_responses({503: "The database is not reachable (database_unavailable)."}),
 )
-def ready(db: Session = Depends(get_db)) -> ReadinessResponse:
+def ready(db: Annotated[Session, Depends(get_db)]) -> ReadinessResponse:
     try:
         db.execute(text("SELECT 1"))
     except Exception as exc:

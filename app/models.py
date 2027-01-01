@@ -8,6 +8,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -48,6 +49,8 @@ class ContributionStatus(str, enum.Enum):
 
 
 class Contributor(Base):
+    """Legacy provider-linked contributor record retained during identity migration."""
+
     __tablename__ = "contributors"
     __table_args__ = (UniqueConstraint("identity_provider", "provider_subject", name="uq_contributor_external_identity"),)
 
@@ -61,6 +64,10 @@ class Contributor(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
     contributions: Mapped[list[Contribution]] = relationship(back_populates="contributor")
+    user_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("user_accounts.id", ondelete="SET NULL"), index=True
+    )
+    user_account: Mapped[UserAccount | None] = relationship(back_populates="legacy_contributors")
 
 
 class ConsentEvidence(Base):
@@ -161,6 +168,8 @@ class AdminRole(str, enum.Enum):
 
 
 class AdminUser(Base):
+    """Legacy admin-only identity; do not create new accounts in this table."""
+
     __tablename__ = "admin_users"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -172,6 +181,10 @@ class AdminUser(Base):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    user_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("user_accounts.id", ondelete="SET NULL"), index=True
+    )
+    user_account: Mapped[UserAccount | None] = relationship(back_populates="legacy_admin_users")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -181,6 +194,8 @@ class AdminUser(Base):
 
 
 class AdminSession(Base):
+    """Legacy admin session retained only for staged migration/rollback."""
+
     __tablename__ = "admin_sessions"
     __table_args__ = (Index("ix_admin_sessions_user_expiry", "admin_user_id", "expires_at"),)
 
@@ -194,3 +209,135 @@ class AdminSession(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AccountRole(str, enum.Enum):
+    VISITOR = "VISITOR"
+    CONTRIBUTOR = "CONTRIBUTOR"
+    VALIDATOR = "VALIDATOR"
+    EXPERT = "EXPERT"
+    RESEARCHER = "RESEARCHER"
+    MODERATOR = "MODERATOR"
+    DATA_STEWARD = "DATA_STEWARD"
+    AUDITOR = "AUDITOR"
+    ADMIN = "ADMIN"
+    SUPER_ADMIN = "SUPER_ADMIN"
+
+
+class AccountStatus(str, enum.Enum):
+    ACTIVE = "ACTIVE"
+    SUSPENDED = "SUSPENDED"
+    DEACTIVATED = "DEACTIVATED"
+
+
+class PasswordHashScheme(str, enum.Enum):
+    ARGON2ID = "ARGON2ID"
+    BCRYPT = "BCRYPT"
+
+
+class UserAccount(Base):
+    """Canonical identity shared by Android, KD Website, and KDA Admin Panel."""
+
+    __tablename__ = "user_accounts"
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_user_accounts_email"),
+        UniqueConstraint("username", name="uq_user_accounts_username"),
+        CheckConstraint("contributor_level >= 0", name="ck_user_accounts_contributor_level_nonnegative"),
+        CheckConstraint(
+            "password_hash_scheme IS NULL OR password_hash_scheme IN ('ARGON2ID', 'BCRYPT')",
+            name="ck_user_accounts_password_hash_scheme",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str | None] = mapped_column(String(320))
+    username: Mapped[str | None] = mapped_column(String(100))
+    display_name: Mapped[str | None] = mapped_column(String(160))
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    password_hash_scheme: Mapped[PasswordHashScheme | None] = mapped_column(
+        Enum(PasswordHashScheme, name="password_hash_scheme", native_enum=False, length=24)
+    )
+    role: Mapped[AccountRole] = mapped_column(
+        Enum(AccountRole, name="account_role", native_enum=False, length=24),
+        nullable=False,
+        default=AccountRole.CONTRIBUTOR,
+    )
+    contributor_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[AccountStatus] = mapped_column(
+        Enum(AccountStatus, name="account_status", native_enum=False, length=20),
+        nullable=False,
+        default=AccountStatus.ACTIVE,
+    )
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    mfa_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
+    mfa_pending_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
+    mfa_pending_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mfa_last_totp_counter: Mapped[int | None] = mapped_column(BigInteger)
+    mfa_recovery_code_hashes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    mfa_failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mfa_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    identity_links: Mapped[list[IdentityProviderLink]] = relationship(back_populates="user_account")
+    sessions: Mapped[list[UserSession]] = relationship(back_populates="user_account")
+    legacy_contributors: Mapped[list[Contributor]] = relationship(back_populates="user_account")
+    legacy_admin_users: Mapped[list[AdminUser]] = relationship(back_populates="user_account")
+
+
+class IdentityProviderLink(Base):
+    """Verified link from a source identity to one canonical account."""
+
+    __tablename__ = "identity_provider_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "issuer", "provider_subject", name="uq_identity_provider_subject"
+        ),
+        Index("ix_identity_provider_links_user", "user_account_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("user_accounts.id", ondelete="RESTRICT"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    linked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    linked_by: Mapped[str | None] = mapped_column(String(128))
+    verification_method: Mapped[str] = mapped_column(String(80), nullable=False)
+    provenance: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+    user_account: Mapped[UserAccount] = relationship(back_populates="identity_links")
+
+
+class UserSession(Base):
+    """Shared, revocable session for the canonical KDA identity."""
+
+    __tablename__ = "user_sessions"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_user_sessions_token_hash"),
+        Index("ix_user_sessions_account_expiry", "user_account_id", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("user_accounts.id", ondelete="RESTRICT"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mfa_authenticated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    auth_strength: Mapped[str] = mapped_column(String(32), nullable=False, default="PASSWORD")
+
+    user_account: Mapped[UserAccount] = relationship(back_populates="sessions")

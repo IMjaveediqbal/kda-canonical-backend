@@ -13,6 +13,9 @@ from app.schemas.errors import error_responses
 from app.security import create_session_token, hash_session_token, verify_login_password
 from app.security_rate_limit import clear_login_failures, login_is_locked, record_failed_login
 
+# Transitional legacy endpoint. The target Admin Panel must authenticate the
+# same UserAccount used by contributors through the shared identity service.
+# Keep production fail-closed until that service and MFA are implemented.
 router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
 SESSION_HOURS = 8
 
@@ -33,9 +36,10 @@ def _session_is_valid(session: AdminSession | None, admin: AdminUser | None) -> 
         expires_at = expires_at.replace(tzinfo=UTC)
     return expires_at > datetime.now(UTC)
 
+
 def _current_session(
+    db: Annotated[Session, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
-    db: Session = Depends(get_db),
 ) -> tuple[AdminUser, AdminSession]:
     if not authorization or not authorization.startswith("Bearer "):
         raise _unauthorized()
@@ -70,7 +74,7 @@ _INVALID_SESSION = "Missing, expired or revoked admin session (invalid_credentia
 def login(
     payload: AdminLoginRequest,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ) -> AdminSessionResponse:
     normalized_email = payload.email.lower()
     if login_is_locked(db, normalized_email):
@@ -114,7 +118,7 @@ def login(
 )
 def me(
     response: Response,
-    identity: tuple[AdminUser, AdminSession] = Depends(_current_session),
+    identity: Annotated[tuple[AdminUser, AdminSession], Depends(_current_session)],
 ) -> AdminIdentity:
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["Pragma"] = "no-cache"
@@ -127,8 +131,8 @@ def me(
     responses=error_responses({401: _INVALID_SESSION}),
 )
 def logout(
-    identity: tuple[AdminUser, AdminSession] = Depends(_current_session),
-    db: Session = Depends(get_db),
+    identity: Annotated[tuple[AdminUser, AdminSession], Depends(_current_session)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> Response:
     identity[1].revoked_at = datetime.now(UTC)
     db.commit()
