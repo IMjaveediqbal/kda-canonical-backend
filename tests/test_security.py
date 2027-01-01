@@ -1,3 +1,8 @@
+from datetime import UTC
+
+import pytest
+
+from app import security
 from app.security import (
     create_session_token,
     hash_password,
@@ -14,6 +19,20 @@ def test_password_hash_verifies_without_exposing_plaintext() -> None:
     assert encoded != password
     assert verify_password(password, encoded)
     assert not verify_password("a-different-password", encoded)
+
+
+def test_an_unreadable_stored_hash_never_matches() -> None:
+    assert not verify_password("a-long-test-password-2026", "not-a-password-hash")
+    assert not verify_password("a-long-test-password-2026", "$argon2id$v=19$corrupted")
+
+
+def test_unexpected_verification_errors_are_not_reported_as_wrong_passwords(monkeypatch) -> None:
+    def broken_verify(password: str, encoded_hash: str) -> bool:
+        raise RuntimeError("hasher bug")
+
+    monkeypatch.setattr(security._password_hash, "verify", broken_verify)
+    with pytest.raises(RuntimeError):
+        verify_password("a-long-test-password-2026", "any-hash")
 
 
 def test_unknown_account_login_still_uses_password_verification_path() -> None:
@@ -46,12 +65,12 @@ def test_login_rate_limit_policy_is_bounded() -> None:
 
 
 def test_admin_session_validation_rejects_expired_revoked_and_disabled() -> None:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from types import SimpleNamespace
 
     from app.api.v1.admin_auth import _session_is_valid
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     admin = SimpleNamespace(is_active=True)
     valid = SimpleNamespace(revoked_at=None, expires_at=now + timedelta(minutes=5))
     assert _session_is_valid(valid, admin)
@@ -66,11 +85,11 @@ def test_admin_session_validation_rejects_expired_revoked_and_disabled() -> None
 
 
 def test_admin_session_validation_normalizes_naive_expiry() -> None:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from types import SimpleNamespace
 
     from app.api.v1.admin_auth import _session_is_valid
 
-    expiry = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(tzinfo=None)
+    expiry = (datetime.now(UTC) + timedelta(minutes=5)).replace(tzinfo=None)
     session = SimpleNamespace(revoked_at=None, expires_at=expiry)
     assert _session_is_valid(session, SimpleNamespace(is_active=True))

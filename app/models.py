@@ -5,14 +5,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
-    Integer,
     Boolean,
     DateTime,
     Enum,
     ForeignKey,
     Index,
-    JSON,
+    Integer,
     String,
     UniqueConstraint,
     Uuid,
