@@ -44,6 +44,14 @@ The initial health endpoints are:
 
 Readiness checks the configured database connection. Liveness does not depend on PostgreSQL.
 
+## API contract
+
+[`docs/api/openapi.json`](docs/api/openapi.json) is the OpenAPI 3.1 contract for KDA Android, KD Website and the Admin Panel. It is generated from the code, so it always describes what the backend really does:
+
+- After changing a route or schema, run `python scripts/export_openapi.py` and commit the updated file. CI fails if you forget.
+- Operation IDs are the router tag plus the function name in camelCase (`adminAuthLogin`), so generated clients keep stable method names.
+- Every response carries an `X-Request-ID` header. Every error body is `{"error": {"code", "message", "requestId"}}`, with a stable machine-readable `code`.
+
 ## Admin authentication status
 
 The initial admin authentication API uses Argon2 password hashes and opaque random session tokens stored only as SHA-256 hashes. Sessions expire after eight hours and can be revoked. Admin accounts are not self-registered; provisioning must be performed through a controlled operator process. Production admin login is deliberately fail-closed until a real MFA challenge and shared identity/session exchange are implemented. The current login endpoint is an integration foundation, not production-ready authentication.
