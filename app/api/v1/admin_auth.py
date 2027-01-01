@@ -127,11 +127,13 @@ def me(
     responses=error_responses({401: _INVALID_SESSION}),
 )
 def logout(
-    response: Response,
     identity: tuple[AdminUser, AdminSession] = Depends(_current_session),
     db: Session = Depends(get_db),
 ) -> Response:
     identity[1].revoked_at = datetime.now(UTC)
     db.commit()
-    response.headers["Cache-Control"] = "no-store, private"
-    return response
+    # Return a fresh response: FastAPI's injected Response has no status code, and returning it
+    # made servers fail to send any reply at all.
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "no-store, private"}
+    )
