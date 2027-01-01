@@ -1,8 +1,10 @@
 from fastapi import APIRouter, FastAPI
 
+from app.api.errors import install_error_handling
 from app.api.v1.admin_auth import router as admin_auth_router
 from app.api.v1.health import router as health_router
 from app.core.config import get_settings
+from app.schemas.errors import ERROR_RESPONSES
 
 settings = get_settings()
 
@@ -14,7 +16,9 @@ app = FastAPI(
     redoc_url="/redoc" if settings.app_env != "production" else None,
 )
 
-v1_router = APIRouter(prefix=settings.api_v1_prefix)
+install_error_handling(app)
+
+v1_router = APIRouter(prefix=settings.api_v1_prefix, responses=ERROR_RESPONSES)
 v1_router.include_router(health_router)
 v1_router.include_router(admin_auth_router)
 app.include_router(v1_router)
